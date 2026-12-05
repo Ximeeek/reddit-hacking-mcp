@@ -13,7 +13,6 @@ captures or user-specific client configuration.
 The following contribution review rules apply to outside pull requests.
 Maintainer work explicitly requested for this derivative is already scoped.
 
-
 ## PR Scope Rules
 
 Every pull request must contain **one logical change**. Pick one:

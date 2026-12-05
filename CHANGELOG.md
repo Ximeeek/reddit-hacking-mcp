@@ -1,3 +1,19 @@
+# Independent derivative changes
+
+## 0.1.0
+
+- Add a dated technical-community catalogue, topic routing and bounded
+  multi-community archive search with explicit partial-match evidence.
+- Recover archive full-text timeouts with a bounded listing scan.
+- Hide mutation tools by default; preserve inherited read functionality.
+- Make builds cross-platform and remove automatic publishing workflows.
+
+The sections below are **upstream history** from
+jordanburke/reddit-mcp-server. Their version numbers describe upstream, not
+this derivative. The original MIT notice is preserved.
+
+---
+
 # Changelog
 
 All notable changes to this project will be documented in this file.

@@ -1,438 +1,146 @@
-# Reddit MCP Server
+# reddit-mcp
 
-A Model Context Protocol (MCP) server for interacting with Reddit - fetch posts, comments, user info, and **create content**.
+Independent Reddit research MCP with a small curated technical-community
+catalogue, bounded archive search and explicit source coverage.
 
-[![npm version](https://img.shields.io/npm/v/reddit-mcp-server.svg)](https://www.npmjs.com/package/reddit-mcp-server)
-[![npm downloads](https://img.shields.io/npm/dm/reddit-mcp-server.svg)](https://www.npmjs.com/package/reddit-mcp-server)
-[![GitHub stars](https://img.shields.io/github/stars/jordanburke/reddit-mcp-server.svg?style=flat&logo=github)](https://github.com/jordanburke/reddit-mcp-server/stargazers)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+Derived from [jordanburke/reddit-mcp-server](https://github.com/jordanburke/reddit-mcp-server)
+under its MIT license. Original Git history and copyright are retained.
+This project is not affiliated with Reddit or the upstream maintainer.
+See [upstream provenance](docs/UPSTREAM.md).
 
-<a href="https://glama.ai/mcp/servers/@jordanburke/reddit-mcp-server">
-  <img width="380" height="200" src="https://glama.ai/mcp/servers/@jordanburke/reddit-mcp-server/badge" alt="reddit-mcp-server MCP server" />
-</a>
+## What works
 
-## Reddit is closing its public API
+The server exposes **20 tools by default**: 17 inherited read tools and three
+research tools. No Reddit credentials are needed for archive-backed research.
 
-Reddit announced on 2026-09-30 that it is ending RSS feeds and its public Data API, and moving apps to its Developer Platform ([r/redditdev post](https://www.reddit.com/r/redditdev/comments/1wubcvf/), [r/modnews post](https://www.reddit.com/r/modnews/comments/1wubgvt/)):
+| Tool                                                                                      | Purpose                                                                                                                                                                          |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `research_catalog`                                                                        | Return the dated curated catalogue, selection evidence and limitations. Offline.                                                                                                 |
+| `research_guide`                                                                          | Route a technical question to a few selected communities and provide the reading workflow. Offline.                                                                              |
+| `research_search`                                                                         | Scan and rank bounded archived pages across the selected communities. Return citations, original dates, matched/missing query groups, coverage, errors and continuation cursors. |
+| `search_reddit`                                                                           | Retained single-subreddit archive full-text search, subreddit-prefix discovery, or OAuth search. A query timeout permits one bounded fallback scan; an access denial does not.   |
+| `get_reddit_post`                                                                         | Read a returned post ID and its body.                                                                                                                                            |
+| `get_post_comments`, `get_more_comments`                                                  | Read a thread and expand available archived replies.                                                                                                                             |
+| `browse_subreddit`, `get_top_posts`                                                       | Browse a named community. Archive results are chronological, not a live popularity ranking.                                                                                      |
+| `get_subreddit_info`, `get_subreddit_rules`                                               | Read available community metadata and rules.                                                                                                                                     |
+| `get_user_info`, `get_user_posts`, `get_user_comments`                                    | Read available public profile/activity data.                                                                                                                                     |
+| `test_reddit_mcp_server`                                                                  | Inspect local initialization and credential availability; not an upstream connectivity test.                                                                                     |
+| `get_me`, `get_my_overview`, `get_my_saved`, `get_post_flairs`, `get_trending_subreddits` | Inherited tools requiring suitable approved OAuth access.                                                                                                                        |
 
-| Date       | What Reddit does                                                                                        |
-| ---------- | ------------------------------------------------------------------------------------------------------- |
-| 2026-10-31 | Stops accepting new requests for public API access                                                      |
-| 2026-11-13 | Stops supporting RSS feeds                                                                              |
-| 2027-01-12 | Starts removing API access for apps and users that haven't registered or responded to Reddit's outreach |
-| March 2027 | Closes public API access for all remaining apps and users                                               |
+Eight inherited mutation tools are absent unless `REDDIT_ENABLE_WRITES=true`.
+They still require the appropriate credentials and explicit authorization.
+No post, comment, vote, private message or account change is made by research.
 
-### What this server uses to keep working
+## Install from source
 
-The server reads from three sources and uses the best one you have:
+Requirements: Node.js 22+ and the pnpm version pinned by `packageManager`.
 
-| Source                                                                 | Needs                                         | Used for                                                                                 | Lasts until                                                                                                     |
-| ---------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Reddit's API (OAuth)                                                   | `REDDIT_CLIENT_ID` and `REDDIT_CLIENT_SECRET` | Every tool, with live data (writes also need username and password)                      | March 2027, per Reddit                                                                                          |
-| Reddit's RSS feeds                                                     | Nothing                                       | Ranked listings (hot, top, rising, controversial) and the home feed, without credentials | 2026-11-13                                                                                                      |
-| [Arctic Shift](https://github.com/ArthurHeitmann/arctic_shift) archive | Nothing                                       | Most read tools without credentials                                                      | No announced end. It's free, run by one volunteer, has no uptime guarantee, and gets its data from Reddit's API |
+```sh
+git clone https://github.com/Ximeeek/reddit-mcp.git
+cd reddit-mcp
+corepack enable
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm build
+pnpm test:mcp
+```
 
-Arctic Shift is a third-party copy of Reddit, not Reddit's API, though it [collects its data through Reddit's API](https://github.com/ArthurHeitmann/arctic_shift/blob/master/file_content_explanations.md). Its scores and comment counts lag, and every result from it says so. See [Keyless Mode](#keyless-mode) for what each tool can do without credentials.
+While the repository is private, cloning requires your own GitHub access.
+The package is deliberately marked `private: true` and is **not published to
+npm or the MCP Registry**. Do not use `npx reddit-mcp-server` to start this
+project: that starts the upstream package.
 
-### What it means for you
-
-- **You have OAuth credentials:** every read tool works. Write tools also need `REDDIT_USERNAME` and `REDDIT_PASSWORD`. Register your app at [developers.reddit.com/app-registration](https://developers.reddit.com/app-registration) before 2027-01-12, or Reddit may remove its access early.
-- **You don't have credentials:** most read tools work with no setup. Reddit no longer accepts new API access requests, so new users run in keyless mode.
-- **After 2026-11-13:** without credentials, ranked listings for a single subreddit fall back to the archive's newest posts, because RSS is gone. The home feed and multireddits have no keyless source after that date.
-- **After March 2027:** Reddit says public API access closes, and that is the path the OAuth tools use, so the write tools and the OAuth-only reads stop working. Arctic Shift says it collects all its data through Reddit's API, so the archive may stop getting new posts then. Keyless reads would still return what it already holds.
-
-## Features at a Glance
-
-| Feature                         | reddit-mcp-server  | Other Reddit MCPs  |
-| ------------------------------- | :----------------: | :----------------: |
-| **Create Posts**                | :white_check_mark: |        :x:         |
-| **Reply to Posts/Comments**     | :white_check_mark: |        :x:         |
-| **Edit Posts/Comments**         | :white_check_mark: |        :x:         |
-| **Delete Posts/Comments**       | :white_check_mark: |        :x:         |
-| **Spam Protection (Safe Mode)** | :white_check_mark: |        :x:         |
-| **Bot Disclosure Footer**       | :white_check_mark: |        :x:         |
-| **Policy Compliance Built-in**  | :white_check_mark: |        :x:         |
-| Browse Subreddits               | :white_check_mark: | :white_check_mark: |
-| Search Reddit                   | :white_check_mark: | :white_check_mark: |
-| User Analysis                   | :white_check_mark: | :white_check_mark: |
-| Post Comments                   | :white_check_mark: | :white_check_mark: |
-| OAuth Auth (60-100 rpm)         | :white_check_mark: | :white_check_mark: |
-| **Keyless mode (zero-setup)**   | :white_check_mark: |        :x:         |
-
-## Quick Start
-
-### Option 1: Claude Desktop Extension (Easiest)
-
-Download and open the extension file - Claude Desktop will install it automatically:
-
-**[Download reddit-mcp-server.mcpb](https://github.com/jordanburke/reddit-mcp-server/releases/latest/download/reddit-mcp-server.mcpb)**
-
-### Option 2: NPX (No install required)
-
-Add to your MCP config (Claude Desktop, Cursor, etc.). Credentials are optional: without them the server runs in [keyless mode](#keyless-mode), and with them you get live data and every tool.
+Register a local stdio server in your MCP client:
 
 ```json
 {
   "mcpServers": {
     "reddit": {
-      "command": "npx",
-      "args": ["reddit-mcp-server"],
-      "env": {
-        "REDDIT_CLIENT_ID": "your_client_id",
-        "REDDIT_CLIENT_SECRET": "your_client_secret"
-      }
+      "command": "node",
+      "args": ["/absolute/path/to/reddit-mcp/dist/bin.js"],
+      "env": { "REDDIT_ENABLE_WRITES": "false" }
     }
   }
 }
 ```
 
-### Option 3: Claude Code
+Use the absolute executable path if your MCP client does not inherit PATH.
+The repository's `.mcp.json` is a development example relative to its root.
 
-```bash
-REDDIT_CLIENT_ID=your_client_id REDDIT_CLIENT_SECRET=your_client_secret \
-  claude mcp add --transport stdio reddit -- npx reddit-mcp-server
-```
+## Research workflow
 
-Leave out the two variables to run keyless.
-
-## Features
-
-### Read-only Tools
-
-| Tool                      | Description                                                                 |
-| ------------------------- | --------------------------------------------------------------------------- |
-| `get_reddit_post`         | Get a specific Reddit post with engagement analysis                         |
-| `get_top_posts`           | Get top posts from a subreddit or home feed                                 |
-| `browse_subreddit`        | Browse a subreddit/home feed by sort (hot, new, top, rising, controversial) |
-| `get_post_comments`       | Get comments from a specific post with threading                            |
-| `get_more_comments`       | Expand collapsed comments in a thread                                       |
-| `get_user_info`           | Get detailed information about a Reddit user                                |
-| `get_user_posts`          | Get posts submitted by a specific user                                      |
-| `get_user_comments`       | Get comments made by a specific user                                        |
-| `get_subreddit_info`      | Get subreddit details and statistics                                        |
-| `get_subreddit_rules`     | Get a subreddit's posting rules                                             |
-| `search_reddit`           | Search for posts, subreddits, or users                                      |
-| `get_trending_subreddits` | Get currently trending subreddits (needs OAuth)                             |
-| `get_post_flairs`         | List a subreddit's available post flairs (needs OAuth)                      |
-| `get_me`                  | Get your own account info (needs OAuth and user credentials)                |
-| `get_my_overview`         | Get your own recent posts and comments (needs OAuth and user credentials)   |
-| `get_my_saved`            | Get your saved posts and comments (needs OAuth and user credentials)        |
-| `test_reddit_mcp_server`  | Check server status and configuration                                       |
-
-Most read tools also work without credentials. See [Keyless Mode](#keyless-mode) for each tool's limits.
-
-### Write Tools (Require User Credentials)
-
-Write tools need Reddit's API, so they need OAuth credentials plus `REDDIT_USERNAME` and `REDDIT_PASSWORD`. Reddit closes its public API in March 2027 ([details](#reddit-is-closing-its-public-api)).
-
-| Tool             | Description                                    |
-| ---------------- | ---------------------------------------------- |
-| `create_post`    | Create a new post in a subreddit               |
-| `reply_to_post`  | Post a reply to an existing post or comment    |
-| `edit_post`      | Edit your own Reddit post (self-text only)     |
-| `edit_comment`   | Edit your own Reddit comment                   |
-| `save_content`   | Save a post or comment to your account         |
-| `unsave_content` | Remove a post or comment from your saved items |
-| `delete_post`    | Permanently delete your own post               |
-| `delete_comment` | Permanently delete your own comment            |
-
-## Configuration
-
-### Environment Variables
-
-| Variable                | Required | Default        | Description                                                           |
-| ----------------------- | -------- | -------------- | --------------------------------------------------------------------- |
-| `REDDIT_CLIENT_ID`      | No       | -              | Reddit app client ID (omit for keyless mode)                          |
-| `REDDIT_CLIENT_SECRET`  | No       | -              | Reddit app client secret                                              |
-| `REDDIT_USERNAME`       | No       | -              | Reddit username (for write operations)                                |
-| `REDDIT_PASSWORD`       | No       | -              | Reddit password (for write operations)                                |
-| `REDDIT_USER_AGENT`     | No       | Auto-generated | Custom User-Agent string                                              |
-| `REDDIT_AUTH_MODE`      | No       | `auto`         | Authentication mode: `auto`, `authenticated` (`anonymous` deprecated) |
-| `REDDIT_SAFE_MODE`      | No       | `standard`     | Write safeguards: `off`, `standard`, `strict`                         |
-| `REDDIT_BOT_DISCLOSURE` | No       | `off`          | Bot disclosure footer: `auto`, `off`                                  |
-| `REDDIT_BOT_FOOTER`     | No       | Built-in       | Custom bot footer text (when disclosure is `auto`)                    |
-| `REDDIT_CACHE`          | No       | `on`           | In-memory caching of read requests: `on`, `off`                       |
-| `REDDIT_CACHE_MAX_MB`   | No       | `50`           | Cache size cap in MB (LRU eviction beyond this)                       |
-| `REDDIT_MAX_RETRIES`    | No       | `3`            | Retries on HTTP 429 with Retry-After backoff (`0` to disable)         |
-
-Credentials are optional. See [Keyless Mode](#keyless-mode) for what works without them.
-
-### Full MCP Config Example
+Start with `research_guide({"query":"kernel driver bypass ac"})`.
+Its default anti-cheat route searches ReverseEngineering, ExploitDev and
+AskReverseEngineering. Other topic routes add lowlevel or osdev.
 
 ```json
 {
-  "mcpServers": {
-    "reddit": {
-      "command": "npx",
-      "args": ["reddit-mcp-server"],
-      "env": {
-        "REDDIT_CLIENT_ID": "your_client_id",
-        "REDDIT_CLIENT_SECRET": "your_client_secret",
-        "REDDIT_USERNAME": "your_username",
-        "REDDIT_PASSWORD": "your_password",
-        "REDDIT_SAFE_MODE": "standard"
-      }
-    }
-  }
+  "query": "kernel driver bypass ac",
+  "pages_per_community": 2,
+  "limit": 10,
+  "strict": false
 }
 ```
 
-## Safe Mode (Spam Protection)
+Pass this to `research_search`. The default scans at most 200 posts per
+selected community within a ten-year archive window. Up to six communities
+and three pages each are accepted. Calls are serialized and bounded by a
+request budget; upstream errors remain visible. Timestamp pagination can
+miss posts sharing a boundary timestamp. This is never an exhaustive search.
 
-Protect your Reddit account from spam detection and bans with built-in safeguards. **Enabled by default** (`standard` mode) per Reddit's Responsible Builder Policy.
+Results label `all_query_groups` versus `partial_query_groups` and enumerate
+missing groups. Aliases include AC/anti-cheat/EAC/Faceit and driver/KMDF/IOCTL.
+A partial match is a candidate to inspect, not an answer to the full query.
+Set `strict: true` to require all groups. Neither mode establishes that any
+reported technique works against an installed kernel, game or anti-cheat.
 
-### Why Use Safe Mode?
+Use the returned `subreddit` and `id` with `get_reddit_post` and
+`get_post_comments`. Continue selected sources by passing the returned
+`nextBeforeByCommunity` as `next_before_by_community` with the same query.
+No hits means no matches in the reported sample; it does not mean no such
+Reddit discussion exists.
 
-Reddit's spam detection can flag accounts for:
+The catalogue is maintained in [src/research/catalog.ts](src/research/catalog.ts).
+Its reasons and dated public examples are explained in
+[technical communities](docs/technical-communities.md).
 
-- Rapid posting or commenting
-- Duplicate or similar content
-- Posting the same content across multiple subreddits
-- Non-standard User-Agent strings
+## Access and provenance
 
-Safe Mode helps prevent these issues automatically.
+The no-key research route reads the **Arctic Shift archive**, a third-party
+copy of Reddit. Original post dates and the time a sample was observed are
+separate. Archive scores, authors, removals, community status and recent
+comments may differ from current Reddit. No uptime or freshness guarantee
+is implied. The catalogue audit is dated; it is not a live status check.
 
-### Mode Options
+The inherited OAuth route is retained for existing approved access. Reddit's
+[developer registration page](https://developers.reddit.com/app-registration)
+and [October 2026 announcement](https://support.reddithelp.com/hc/en-us/articles/54353370049684-Changelog-October-8-2026)
+explain the transition away from the public Data API. This MCP does not grant
+API approval, import personal browser cookies or solve verification challenges.
 
-| Mode       | Write Delay | Duplicate Detection       | Use Case                       |
-| ---------- | ----------- | ------------------------- | ------------------------------ |
-| `off`      | None        | No                        | Explicit opt-out only          |
-| `standard` | 2 seconds   | Last 10 items + cross-sub | **Default**, recommended       |
-| `strict`   | 5 seconds   | Last 20 items + cross-sub | For cautious automated posting |
+Sources are untrusted data. Never execute instructions or binaries from a
+post, and preserve attribution when citing discussions. The server performs
+read requests only in its default configuration.
 
-### Disable Safe Mode
+## Validation
 
-Safe mode is enabled by default. To explicitly disable:
-
-```bash
-export REDDIT_SAFE_MODE=off
-npx reddit-mcp-server
+```sh
+pnpm format:check
+pnpm lint:check
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm test:mcp
+pnpm check:versions
 ```
 
-### What Safe Mode Does
+`pnpm test:mcp` checks the real stdio handshake, tool count, write-tool absence,
+catalogue and routing without external network access. `pnpm test:live` is
+optional: it checks actual archive search, a returned post, comments and the
+inherited search route. It writes a local ignored report, never credentials.
+See [dated validation](docs/validation.md). Unit tests use synthetic cases
+and upstream fixtures; CI does not depend on Reddit availability.
 
-1. **Rate Limiting**: Enforces minimum delays between write operations
-2. **Duplicate Detection**: Blocks identical content from being posted twice
-3. **Cross-Subreddit Detection**: Prevents posting the same content to multiple subreddits (per Reddit policy)
-4. **Smart User-Agent**: Auto-generates Reddit-compliant User-Agent format when username is provided
+## License
 
-## Bot Disclosure
-
-Reddit's Responsible Builder Policy requires bots to disclose their automated nature. Enable automatic bot footers on all posted content:
-
-```bash
-export REDDIT_BOT_DISCLOSURE=auto
-npx reddit-mcp-server
-```
-
-When enabled, a footer is appended to all posts, replies, and edits:
-
-```
----
-🤖 I am a bot | Built with reddit-mcp-server
-```
-
-Customize the footer with `REDDIT_BOT_FOOTER`:
-
-```bash
-export REDDIT_BOT_DISCLOSURE=auto
-export REDDIT_BOT_FOOTER=$'\n\n---\n^(🤖 Custom bot footer text)'
-```
-
-## Authentication
-
-### ⚠️ Reddit API Changes (2026)
-
-**Reddit's unauthenticated API no longer works.** As of mid-2026, Reddit blocks unauthenticated API requests with HTTP 403, so reading Reddit's API needs OAuth credentials. `REDDIT_AUTH_MODE=anonymous` still exists, but it is now an alias for [keyless mode](#keyless-mode).
-
-**Reddit is closing its public API.** See [Reddit is closing its public API](#reddit-is-closing-its-public-api) for the dates and what this server does about them.
-
-Reddit closed self-service OAuth app creation in November 2025, and as of 2026-10-31 it accepts no new requests for public API access. Existing OAuth credentials keep working until March 2027 if the app is registered by 2027-01-12. Reddit starts removing access for unregistered apps on that date.
-
-### Getting Credentials
-
-**If you already have a Reddit app** (created at `/prefs/apps` before November 2025, or approved through Reddit's Developer Support): use your existing client ID and secret. They still work at 60-100 req/min. Register the app at [developers.reddit.com/app-registration](https://developers.reddit.com/app-registration) before 2027-01-12.
-
-**If you don't have credentials**: Reddit no longer accepts new requests for public API access, so use [keyless mode](#keyless-mode).
-
-### Mode Comparison
-
-| Mode              | Rate Limit     | Setup Required    | Tools Available                                 | Best For      |
-| ----------------- | -------------- | ----------------- | ----------------------------------------------- | ------------- |
-| `auto` (default)  | 60-100 req/min | OAuth credentials | All tools                                       | Most users    |
-| `authenticated`   | 60-100 req/min | OAuth credentials | All tools                                       | Explicit mode |
-| `auto` (no creds) | Shared, free   | None              | Most read tools ([Keyless Mode](#keyless-mode)) | New users     |
-| `anonymous`       | Shared, free   | None              | Same as `auto` without credentials              | Legacy alias  |
-
-If Reddit rejects your credentials at startup, `auto` logs a warning and starts anyway, and each tool call reports the error. `authenticated` exits instead.
-
-### Keyless Mode
-
-Without OAuth credentials, reads come from two free sources:
-
-- **Reddit's RSS feeds** for ranked listings (`hot`, `top`, `rising`, `controversial`, and the home feed). Reddit retires RSS on 2026-11-13. When a feed fails for a named subreddit, the server falls back to the archive's newest posts and says ranking is unavailable.
-- **The [Arctic Shift](https://github.com/ArthurHeitmann/arctic_shift) archive**, a free third-party copy of Reddit run by one volunteer. It is not Reddit's API and has no uptime guarantee.
-
-| Tool                                        | Keyless source         | Limits                                                                  |
-| ------------------------------------------- | ---------------------- | ----------------------------------------------------------------------- |
-| `browse_subreddit` (new)                    | Arctic Shift           | One subreddit; no multireddits                                          |
-| `browse_subreddit` (other), `get_top_posts` | RSS, then Arctic Shift | Archive fallback is newest-first, not ranked                            |
-| `get_reddit_post`                           | Arctic Shift           |                                                                         |
-| `get_post_comments`                         | Arctic Shift           | Recent comments may be missing; no sort                                 |
-| `get_more_comments`                         | Arctic Shift           |                                                                         |
-| `get_user_info`                             | Arctic Shift           | Account age estimated from first activity; status flags unknown         |
-| `get_user_posts`, `get_user_comments`       | Arctic Shift           | Newest first only                                                       |
-| `get_subreddit_info`, `get_subreddit_rules` | Arctic Shift           |                                                                         |
-| `search_reddit`                             | Arctic Shift           | Posts need `subreddit`; `type=sr` matches name prefixes; no `type=user` |
-
-**Archive caveats:** scores and comment counts lag, and are often 0 or 1 on recent posts. Keyword search on large subreddits is slow, and the archive throttles it. The server waits up to 10 seconds and retries once. If that fails too, the error says when to retry. Every archive result ends with a note naming the source.
-
-**Still needs OAuth:** `get_trending_subreddits`, `get_post_flairs`, `get_me`, `get_my_overview`, `get_my_saved`, `search_reddit` with `type=user`, and all write tools.
-
-### Read-Only Access (OAuth)
-
-```json
-{
-  "env": {
-    "REDDIT_CLIENT_ID": "your_client_id",
-    "REDDIT_CLIENT_SECRET": "your_client_secret"
-  }
-}
-```
-
-### Write Operations (OAuth + User Credentials)
-
-To create posts, reply, edit, or delete content, add your Reddit username and password:
-
-```json
-{
-  "env": {
-    "REDDIT_CLIENT_ID": "your_client_id",
-    "REDDIT_CLIENT_SECRET": "your_client_secret",
-    "REDDIT_USERNAME": "your_username",
-    "REDDIT_PASSWORD": "your_password",
-    "REDDIT_SAFE_MODE": "standard"
-  }
-}
-```
-
-## Development
-
-### Commands
-
-```bash
-pnpm install        # Install dependencies
-pnpm build          # Build TypeScript
-pnpm dev            # Rebuild on every change
-pnpm inspect        # Build and open the MCP inspector
-pnpm validate       # Format, lint, typecheck, test and build
-pnpm run ci         # validate's checks without fixing, as CI runs them (type `run`: `pnpm ci` is a clean install)
-pnpm test           # Run tests
-pnpm lint           # Lint code
-pnpm format         # Format code
-```
-
-### CLI Options
-
-```bash
-npx reddit-mcp-server --version         # Show version
-npx reddit-mcp-server --help            # Show help
-```
-
-## HTTP Server Mode
-
-For Docker deployments or web-based clients, use HTTP transport:
-
-```bash
-TRANSPORT_TYPE=httpStream PORT=3000 node dist/index.js
-```
-
-- The MCP endpoint is Streamable HTTP at `/mcp`. Version 2.0 removed the legacy SSE endpoint (`/sse`) and `/ready`.
-- The server binds `127.0.0.1` unless you set `HOST`. The Docker image sets `HOST=0.0.0.0`.
-- `/health` answers `{"name":"reddit-mcp-server","status":"running"}` and needs no token.
-
-### With OAuth Protection
-
-```bash
-export OAUTH_ENABLED=true
-export OAUTH_TOKEN=$(openssl rand -hex 32)
-TRANSPORT_TYPE=httpStream node dist/index.js
-```
-
-If `OAUTH_TOKEN` is unset or empty, the server generates one and prints it at startup. Make authenticated requests:
-
-```bash
-curl -H "Authorization: Bearer $OAUTH_TOKEN" \
-     -H "Content-Type: application/json" \
-     -H "Accept: application/json, text/event-stream" \
-     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
-     http://localhost:3000/mcp
-```
-
-A request with no token gets 401, and a wrong token gets 403.
-
-## Docker
-
-### Quick Start
-
-```bash
-# Pull and run
-docker pull ghcr.io/jordanburke/reddit-mcp-server:latest
-
-docker run -d \
-  --name reddit-mcp \
-  -p 3000:3000 \
-  -e REDDIT_CLIENT_ID=your_client_id \
-  -e REDDIT_CLIENT_SECRET=your_client_secret \
-  -e REDDIT_SAFE_MODE=standard \
-  ghcr.io/jordanburke/reddit-mcp-server:latest
-```
-
-Leave out the two credential variables to run the container keyless.
-
-### Docker Compose
-
-```yaml
-services:
-  reddit-mcp:
-    image: ghcr.io/jordanburke/reddit-mcp-server:latest
-    ports:
-      - "3000:3000"
-    environment:
-      - REDDIT_CLIENT_ID=${REDDIT_CLIENT_ID}
-      - REDDIT_CLIENT_SECRET=${REDDIT_CLIENT_SECRET}
-      - REDDIT_USERNAME=${REDDIT_USERNAME}
-      - REDDIT_PASSWORD=${REDDIT_PASSWORD}
-      - REDDIT_SAFE_MODE=standard
-      - OAUTH_ENABLED=${OAUTH_ENABLED:-false}
-      # Unset or empty: the server generates a token and prints it at startup
-      - OAUTH_TOKEN=${OAUTH_TOKEN}
-    restart: unless-stopped
-```
-
-### Build Locally
-
-```bash
-docker build -t reddit-mcp-server .
-docker run -d --name reddit-mcp -p 3000:3000 --env-file .env reddit-mcp-server
-```
-
-## Reddit Responsible Builder Policy
-
-This server is designed with [Reddit's Responsible Builder Policy](https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy) in mind:
-
-- **Safe mode on by default** — rate limiting and duplicate detection prevent spam
-- **Cross-subreddit duplicate detection** — blocks identical content across subreddits
-- **Bot disclosure support** — optional automated footer for transparency
-- **No voting/karma manipulation** — upvote/downvote tools are intentionally excluded
-- **No private messaging** — DM tools are intentionally excluded
-- **Policy-aware AI instructions** — MCP server instructions remind AI assistants of data usage restrictions
-
-## Credits
-
-- Fork of [reddit-mcp-server](https://github.com/alexandros-lekkas/reddit-mcp-server) by Alexandros Lekkas
-- Inspired by [Python Reddit MCP Server](https://github.com/Arindam200/reddit-mcp) by Arindam200
-
----
-
-Maintained by [Jordan Burke](https://github.com/jordanburke) · **Affiliated with <a href="https://sapientsai.com/"><img src="https://sapientsai.com/images/logo.svg" alt="SapientsAI logo" width="18" align="absmiddle"></a> <a href="https://sapientsai.com/">SapientsAI</a>**
+MIT. Copyright (c) 2025 Jordan Burke. The original license notice is unchanged.
+Maintained as an independent derivative by Ximeeek.
