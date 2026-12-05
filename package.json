@@ -39,11 +39,13 @@
     "build:watch": "tsdown --watch",
     "check:versions": "tsx scripts/check-versions.ts",
     "prepublishOnly": "pnpm check:versions && pnpm run ci",
-    "inspect": "pnpm build && npx @modelcontextprotocol/inspector dist/index.js",
+    "inspect": "pnpm build && npx @modelcontextprotocol/inspector node dist/bin.js",
     "start": "node dist/bin.js",
     "serve": "pnpm build && node dist/index.js",
     "serve:dev": "tsx watch src/index.ts",
-    "build:mcpb": "./scripts/build-mcpb.sh"
+    "build:mcpb": "./scripts/build-mcpb.sh",
+    "test:mcp": "node scripts/mcp-smoke.mjs",
+    "test:live": "node scripts/mcp-smoke.mjs --live"
   },
   "prettier": "ts-builds/prettier",
   "keywords": [
@@ -61,7 +63,9 @@
   ],
   "mcpName": "io.github.Ximeeek/reddit-mcp",
   "author": "Jordan Burke <jordan.burke@gmail.com>",
-  "contributors": ["Ximeeek"],
+  "contributors": [
+    "Ximeeek"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -79,6 +83,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "^26.6.10",
     "ajv-cli": "^5.0.0",
     "cross-env": "^10.1.0",
@@ -88,5 +93,8 @@
     "tsdown": "^0.23.7",
     "tsx": "^4.23.15"
   },
-  "packageManager": "pnpm@12.15.0+sha512.b3951d6d6ff4a9f13dc7cf56cd28d2b8eb37dbcc9c68e52e1e1191873ea9f82a017287ab50baadc5ccc494f036c67c0e47eb13608c2fa36f47711b61ea128e61"
+  "packageManager": "pnpm@12.15.0+sha512.b3951d6d6ff4a9f13dc7cf56cd28d2b8eb37dbcc9c68e52e1e1191873ea9f82a017287ab50baadc5ccc494f036c67c0e47eb13608c2fa36f47711b61ea128e61",
+  "engines": {
+    "node": ">=22"
+  }
 }

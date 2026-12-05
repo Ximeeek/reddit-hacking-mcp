@@ -2,9 +2,10 @@
   "mcpServers": {
     "reddit": {
       "command": "node",
-      "args": ["./dist/index.js"],
+      "args": ["./dist/bin.js"],
       "env": {
-        "REDDIT_AUTH_MODE": "auto"
+        "REDDIT_AUTH_MODE": "auto",
+        "REDDIT_ENABLE_WRITES": "false"
       }
     }
   }

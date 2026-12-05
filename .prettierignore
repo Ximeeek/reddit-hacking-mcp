@@ -5,3 +5,6 @@ build
 pnpm-lock.yaml
 *.log
 .env
+# Machine-local research reports
+.local/
+.research/

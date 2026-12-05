@@ -6,5 +6,15 @@
     "url": "https://github.com/Ximeeek/reddit-mcp",
     "source": "github"
   },
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@ximeeek/reddit-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
 }
