@@ -547,3 +547,61 @@ describe("RedditClient keyless routing", () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 })
+
+describe("bounded archive timeout recovery", () => {
+  const mockFetch = vi.fn()
+  beforeEach(() => {
+    mockFetch.mockReset()
+    global.fetch = mockFetch
+  })
+  afterEach(() => {
+    global.fetch = originalFetch
+  })
+
+  it("falls back once to a bounded listing and reports the actual search scope", async () => {
+    mockFetch
+      .mockResolvedValueOnce(jsonResponse('{"data":null,"error":"Timeout. Maybe slow down a bit"}', 422))
+      .mockResolvedValueOnce(jsonResponse(fixture("posts-search")))
+    const arctic = new ArcticShiftClient("test-agent/1.0", undefined, NO_WAIT)
+    const page = (await arctic.searchPosts("lookup tables", { subreddit: "programming", limit: 3 })).orThrow()
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(calledUrl(mockFetch, 1).searchParams.has("query")).toBe(false)
+    expect(calledUrl(mockFetch, 1).searchParams.get("limit")).toBe("100")
+    expect(page.items.map((post) => post.id)).toContain("1xh15vv")
+    expect(page.searchCoverage).toMatchObject({ method: "bounded_archive_scan", scannedPosts: 3, complete: false })
+    expect(page.notice).toContain("not an exhaustive search")
+  })
+
+  it("does not issue a scan after HTTP 429", async () => {
+    mockFetch.mockResolvedValue(jsonResponse('{"data":null,"error":"Rate limited"}', 429))
+    const result = await new ArcticShiftClient("test-agent/1.0", undefined, NO_WAIT).searchPosts("kernel", {
+      subreddit: "lowlevel",
+    })
+    expect(result.isLeft()).toBe(true)
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    expect(mockFetch.mock.calls.every((call) => new URL(call[0] as string).searchParams.has("query"))).toBe(true)
+  })
+
+  it("never retries an access denial as a different search", async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse('{"data":null,"error":"Timeout during access check"}', 403))
+    const result = await new ArcticShiftClient("test-agent/1.0", undefined, NO_WAIT).searchPosts("kernel", {
+      subreddit: "lowlevel",
+    })
+    expect(result.isLeft()).toBe(true)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps scope information even when the fallback sample contains no matches", async () => {
+    mockFetch
+      .mockResolvedValueOnce(jsonResponse('{"data":null,"error":"Timeout"}', 422))
+      .mockResolvedValueOnce(jsonResponse(fixture("posts-search")))
+    const page = (
+      await new ArcticShiftClient("test-agent/1.0", undefined, NO_WAIT).searchPosts("absentterm", {
+        subreddit: "programming",
+      })
+    ).orThrow()
+    expect(page.items).toEqual([])
+    expect(page.searchCoverage!.scannedPosts).toBe(3)
+    expect(page.notice).toContain("bounded scan")
+  })
+})

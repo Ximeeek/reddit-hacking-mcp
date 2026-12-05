@@ -80,7 +80,10 @@ function listingCursor(data: { readonly [key: string]: unknown }): Pick<Page<unk
 // The archive returns newest-first only; say so when the caller asked for another order.
 function withIgnoredSortNotice<T>(page: Page<T>, sort?: string): Page<T> {
   if (sort === undefined || sort === "new") return page
-  return { ...page, notice: `Archive results are newest-first; sort="${sort}" was ignored.` }
+  return {
+    ...page,
+    notice: [page.notice, `Archive results are newest-first; sort="${sort}" was ignored.`].filter(Boolean).join(" "),
+  }
 }
 
 export class RedditClient {

@@ -118,6 +118,15 @@ export type RedditSubreddit = {
  */
 export type PageSource = "api" | "rss" | "arctic"
 
+export type SearchCoverage = {
+  readonly method: "archive_fulltext" | "bounded_archive_scan"
+  readonly scannedPosts: number
+  readonly pages: number
+  readonly complete: boolean
+  readonly before?: string
+  readonly after?: string
+}
+
 export type Page<T> = {
   readonly items: readonly T[]
   readonly after?: string
@@ -125,6 +134,7 @@ export type Page<T> = {
   readonly source?: PageSource
   /** A caveat to show with the results, e.g. that a ranked sort fell back to newest-first. */
   readonly notice?: string
+  readonly searchCoverage?: SearchCoverage
 }
 
 /** A post and its flattened comment thread, plus the ids of comments collapsed into "more" stubs. */

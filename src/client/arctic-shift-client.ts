@@ -6,6 +6,7 @@
 import type { Either } from "functype"
 import { Option, Try } from "functype"
 
+import { matchQuery } from "../research/matching"
 import type {
   Page,
   PostComments,
@@ -169,7 +170,12 @@ export class ArcticShiftClient {
   }
 
   // GET an Arctic Shift endpoint and return its `data`. Throws a typed RedditError on failure.
-  private async request<T>(path: string, params: Record<string, string>, retried: boolean = false): Promise<T> {
+  private async request<T>(
+    path: string,
+    params: Record<string, string>,
+    retried: boolean = false,
+    retryTimeout: boolean = true,
+  ): Promise<T> {
     const url = `${BASE_URL}${path}?${new URLSearchParams(params)}`
     const cached = this.cache?.get(url)
     // Only successes are cached, so a cached entry never needs its rate-limit headers.
@@ -182,10 +188,13 @@ export class ArcticShiftClient {
     }))
     if (status < 200 || status >= 300 || json.error !== undefined || json.data === null) {
       const detail = (json.error ?? `HTTP ${status}`).slice(0, ERROR_TEXT_MAX_LENGTH)
+      if (status !== 429 && /timeout|timed out/i.test(detail) && !retryTimeout) {
+        throw new HttpError(status, throttleMessage(status, resetSeconds))
+      }
       if (status === 429 || /timeout|timed out/i.test(detail)) {
         if (!retried) {
           await new Promise((resolve) => setTimeout(resolve, throttleWaitMs(resetSeconds, this.throttleDelays)))
-          return this.request<T>(path, params, true)
+          return this.request<T>(path, params, true, retryTimeout)
         }
         throw new HttpError(status, throttleMessage(status, resetSeconds))
       }
@@ -201,7 +210,11 @@ export class ArcticShiftClient {
   private async fetchBody(
     url: string,
   ): Promise<{ readonly status: number; readonly body: string; readonly resetSeconds: Option<number> }> {
-    const response = await fetch(url, { headers: { "User-Agent": this.userAgent, Accept: "application/json" } })
+    const response = await fetch(url, {
+      headers: { "User-Agent": this.userAgent, Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+      redirect: "error",
+    })
     return { status: response.status, body: await response.text(), resetSeconds: resetSecondsOf(response.headers) }
   }
 
@@ -209,6 +222,7 @@ export class ArcticShiftClient {
     subreddit: string,
     limit: number = 25,
     after?: string,
+    range?: { readonly since: number; readonly until: number },
   ): Promise<Either<RedditError, Page<RedditPost>>> {
     const context = `Failed to list r/${subreddit} from the Arctic Shift archive`
     const attempt = await Try.async(async (): Promise<Page<RedditPost>> => {
@@ -218,6 +232,7 @@ export class ArcticShiftClient {
         sort: "desc",
         limit: String(size),
         ...cursorParam(after),
+        ...(range !== undefined ? { after: String(range.since), before: after ?? String(range.until) } : {}),
       })
       return pageOf(posts.map(parsePostData), size)
     })
@@ -243,15 +258,56 @@ export class ArcticShiftClient {
         )
       }
       const size = clampLimit(limit)
-      const posts = await this.request<readonly RedditApiPostData[]>("/posts/search", {
-        subreddit: singleSubreddit(subreddit),
+      const name = singleSubreddit(subreddit)
+      const params = {
+        subreddit: name,
         query,
         ...(since !== undefined ? { after: since } : {}),
         sort: "desc",
         limit: String(size),
         ...cursorParam(after),
-      })
-      return pageOf(posts.map(parsePostData), size)
+      }
+      // eslint-disable-next-line functype/prefer-try -- query-timeout recovery branches on HTTP status before issuing a different bounded read
+      try {
+        const posts = await this.request<readonly RedditApiPostData[]>("/posts/search", params, false, false)
+        return {
+          ...pageOf(posts.map(parsePostData), size),
+          searchCoverage: {
+            method: "archive_fulltext",
+            scannedPosts: posts.length,
+            pages: 1,
+            complete: false,
+          },
+        }
+      } catch (error) {
+        // Never turn an access denial or rate limit into more requests. A query timeout
+        // alone permits one bounded listing scan, with an explicit coverage notice.
+        if (
+          !(error instanceof Error) ||
+          !/timeout|timed out|aborted/i.test(error.message) ||
+          (error instanceof HttpError && ![408, 422, 500, 502, 503, 504].includes(error.status))
+        )
+          throw error
+        const scan = await this.request<readonly RedditApiPostData[]>("/posts/search", {
+          subreddit: name,
+          sort: "desc",
+          limit: "100",
+          ...cursorParam(after),
+          ...(since !== undefined ? { after: since } : {}),
+        })
+        const hits = scan
+          .map(parsePostData)
+          .filter((post) => matchQuery(query, `${post.title}\n${post.selftext ?? ""}`).exact)
+        const page = pageOf(scan.map(parsePostData), 100)
+        return {
+          items: hits.slice(0, size),
+          source: "arctic",
+          ...(page.after !== undefined ? { after: page.after } : {}),
+          notice:
+            `Full-text query timed out. Matched all query groups in a bounded scan of ${scan.length} archived posts; this is not an exhaustive search. ${hits.length > size ? "More matches exist in this scanned page; increase limit to retrieve them." : ""}`.trim(),
+          searchCoverage: { method: "bounded_archive_scan", scannedPosts: scan.length, pages: 1, complete: false },
+        }
+      }
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
