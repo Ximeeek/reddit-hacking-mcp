@@ -22,7 +22,7 @@ let stderr = ""
 transport.stderr?.on("data", (chunk) => {
   stderr = (stderr + String(chunk)).slice(-2000)
 })
-const client = new Client({ name: "reddit-mcp-smoke", version: "0.1.0" }, { capabilities: {} })
+const client = new Client({ name: "reddit-hacking-mcp-smoke", version: "0.2.0" }, { capabilities: {} })
 const report = { checkedAt: new Date().toISOString(), live, checks: [] }
 const call = async (name, args) => {
   const started = Date.now()
@@ -40,16 +40,29 @@ try {
   const tools = (await client.listTools()).tools
   report.toolCount = tools.length
   report.server = client.getServerVersion()
+  assert.equal(report.server.name, "reddit-hacking-mcp")
+  assert.equal(report.server.version, "0.2.0")
   assert.equal(tools.length, 20)
   assert.ok(
     tools.every((tool) => !/^(create_post|reply_to_post|delete_|edit_|save_content|unsave_content)/.test(tool.name)),
   )
   const catalog = JSON.parse(await call("research_catalog", {}))
-  assert.equal(catalog.communities.length, 5)
+  assert.equal(catalog.communities.length, 28)
+  assert.equal(catalog.scope, "shared_built_in_catalogue")
+  assert.equal(catalog.topics.length, 13)
   assert.ok(catalog.communities.every((item) => item.tier !== "historical"))
   assert.equal(catalog.liveStatusChecked, false)
   const guide = JSON.parse(await call("research_guide", { query: "kernel driver bypass AC" }))
   assert.equal(guide.topic, "anti_cheat")
+  assert.ok(guide.communities.includes("cheatengine"))
+  const webGuide = JSON.parse(await call("research_guide", { query: "authentication bypass" }))
+  assert.equal(webGuide.topic, "web_security")
+  const fullCatalog = JSON.parse(await call("research_catalog", { include_historical: true }))
+  assert.equal(fullCatalog.communities.length, 34)
+  for (const topic of catalog.topics) {
+    const route = JSON.parse(await call("research_guide", { query: topic.replaceAll("_", " ") }))
+    assert.ok(route.communities.length > 0 && route.communities.length <= 6)
+  }
   if (live) {
     const search = JSON.parse(
       await call("research_search", { query: "kernel driver bypass ac", pages_per_community: 2, limit: 10 }),
@@ -99,7 +112,7 @@ try {
     stderr: "pipe",
   })
   optTransport.stderr?.on("data", () => {})
-  const optClient = new Client({ name: "reddit-mcp-opt-in-check", version: "0.1.0" }, { capabilities: {} })
+  const optClient = new Client({ name: "reddit-hacking-mcp-opt-in-check", version: "0.2.0" }, { capabilities: {} })
   try {
     await optClient.connect(optTransport, { timeout: 20000 })
     const optTools = (await optClient.listTools()).tools

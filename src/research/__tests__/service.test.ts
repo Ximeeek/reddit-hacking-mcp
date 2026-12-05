@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { HttpError, type RedditError } from "../../client/errors"
 import type { Page, RedditPost } from "../../types"
-import { COMMUNITIES, inferTopic, selectCommunities } from "../catalog"
+import { COMMUNITIES, inferTopic, selectCommunities, selectSearchCommunities } from "../catalog"
 import { ResearchService } from "../service"
 
 const NOW = Date.parse("2026-12-05T12:00:00Z")
@@ -42,6 +42,39 @@ describe("curated source selection", () => {
 })
 
 describe("bounded research search", () => {
+  it("searches bounded defaults when the eligible catalogue has more than six communities", async () => {
+    const reader = { listSubredditPosts: vi.fn().mockResolvedValue(Right(page([]))) }
+    const result = await new ResearchService(reader, () => NOW).search("CTF learning", {
+      topic: "security_learning",
+    })
+    expect(reader.listSubredditPosts).toHaveBeenCalledTimes(selectSearchCommunities("security_learning").length)
+    expect(result.selection.mode).toBe("prioritized_catalogue")
+    expect(result.selection.additionalCuratedCommunities.length).toBeGreaterThan(0)
+    expect(result.coverage.communities.length).toBeLessThanOrEqual(6)
+  })
+
+  it("includes reference sources only on opt-in without exceeding the request bound", async () => {
+    const reader = { listSubredditPosts: vi.fn().mockResolvedValue(Right(page([]))) }
+    const result = await new ResearchService(reader, () => NOW).search("kernel driver", {
+      topic: "windows_kernel",
+      includeHistorical: true,
+    })
+    expect(result.selection.selectedCommunities).toContain("vrd")
+    expect(result.selection.selectedCommunities.length).toBeLessThanOrEqual(6)
+  })
+
+  it("keeps explicit selections and rejects an oversized manual request before reading", async () => {
+    const reader = { listSubredditPosts: vi.fn().mockResolvedValue(Right(page([]))) }
+    const service = new ResearchService(reader, () => NOW)
+    await expect(
+      service.search("kernel", { subreddits: ["one", "two", "three", "four", "five", "six", "seven"] }),
+    ).rejects.toThrow("six")
+    expect(reader.listSubredditPosts).not.toHaveBeenCalled()
+    const result = await service.search("kernel", { subreddits: ["lowlevel"] })
+    expect(result.selection.mode).toBe("explicit_communities")
+    expect(result.selection.selectedCommunities).toEqual(["lowlevel"])
+  })
+
   it("reports partial group matches and excludes classifieds", async () => {
     const listSubredditPosts = vi
       .fn()

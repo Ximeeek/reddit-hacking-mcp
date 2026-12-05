@@ -38,3 +38,35 @@ query-timeout recovery, access-denial and rate-limit behavior, bounded
 pagination, partial-source failures and serial execution. The protocol
 smoke test also verifies 20 default tools and 28 with explicit write-tool
 registration opt-in, without invoking a mutation.
+
+## 2026-12-05 specialization validation (0.2.0)
+
+The renamed runtime reports `reddit-hacking-mcp` version `0.2.0`. All 319
+deterministic tests pass, including context-aware routing, complete catalogue
+versus bounded default selection, explicit source limits and historical opt-in.
+Formatting, lint, type checking, production build and version checks pass.
+The protocol smoke verifies 20 default tools, 28 with write registration opt-in,
+28 standard communities, six reference-only communities and 13 bounded routes.
+No mutation was invoked.
+
+The no-credential MCP live run for `kernel driver bypass ac` scanned 800 archived
+posts across ReverseEngineering, ExploitDev, AskReverseEngineering and cheatengine
+in approximately 9.6 seconds, with zero source errors. It returned ten partial
+candidates and zero all-query-group matches. A returned post, its comments, a
+known archived comment and the inherited archive search route were read
+successfully. This is not evidence that any bypass works.
+
+Two additional real stdio searches exercised the expanded routes:
+
+| Query          | Inferred topic | Archived posts scanned | Returned candidates | Source errors | Approximate duration |
+| -------------- | -------------- | ---------------------- | ------------------- | ------------- | -------------------- |
+| `Linux driver` | `linux_kernel` | 400                    | 3                   | 0             | 5.0 s                |
+| `IDOR`         | `web_security` | 400                    | 3                   | 0             | 5.0 s                |
+
+All three candidates in each additional sample matched every query group; this
+is text matching, not exploit verification. Linux routing also disclosed embedded
+as an additional relevant source outside its initial four-community route.
+These dated observations do not guarantee future archive availability or freshness.
+Local reports remain ignored. The Codex configuration now uses `reddit-hacking`
+with the existing executable path and enabled-tool list preserved; other MCP
+configuration was not changed.

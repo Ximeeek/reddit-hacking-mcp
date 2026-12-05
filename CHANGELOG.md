@@ -1,5 +1,16 @@
 # Independent derivative changes
 
+## 0.2.0
+
+- Rename the derivative to reddit-hacking-mcp and identify its hacking,
+  reverse-engineering, kernel/driver and anti-cheat research specialization.
+- Audit 38 additional candidate names; expand the shared catalogue to 28
+  standard communities and six opt-in references across 13 topics.
+- Separate complete catalogue browsing from prioritized bounded searches;
+  expose additional communities and reserve slots for historical opt-in.
+- Distinguish web/EDR/UAC bypass contexts from game anti-cheat routing.
+- Keep inherited tool names, REDDIT_* configuration and MIT attribution.
+
 ## 0.1.0
 
 - Add a dated technical-community catalogue, topic routing and bounded

@@ -28,3 +28,9 @@ Write tools remain in upstream-derived code, but registration is disabled
 unless REDDIT_ENABLE_WRITES=true. Default tools/list exposes 20 read tools;
 opt-in exposes the eight inherited mutations as well. HTTP authentication
 is inherited; the default local integration uses stdio.
+
+The shared hacking/security catalogue has 13 topics. selectCommunities returns
+the complete eligible catalogue for browsing; selectSearchCommunities uses
+explicit prioritized routes capped at six. Historical opt-in reserves up to
+two slots. Guide/search output discloses additional eligible communities.
+Generic bypass wording does not force anti-cheat routing.

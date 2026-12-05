@@ -2,7 +2,9 @@
 
 ## Implemented in the derivative
 
-- Curated technical-community catalogue and offline topic routing.
+- Shared hacking/security catalogue: 28 standard sources, six references,
+  13 topic routes and an evidence-based candidate audit.
+- Bounded default selection, broader catalogue browsing and context-aware routing.
 - Bounded multi-community research search with explicit partial matches,
   original dates, source errors and continuation cursors.
 - Full-text timeout recovery through one bounded archived listing.

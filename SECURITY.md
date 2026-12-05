@@ -1,6 +1,6 @@
 # Security policy
 
-The maintained derivative is Ximeeek/reddit-mcp, version 0.1.x. Report a
+The maintained derivative is Ximeeek/reddit-hacking-mcp, version 0.2.x. Report a
 confirmed security problem through this repository's private vulnerability
 reporting channel when available; avoid putting credentials in public issues.
 Do not send derivative-specific reports to the upstream author's personal

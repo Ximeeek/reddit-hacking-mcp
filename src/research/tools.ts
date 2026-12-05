@@ -3,34 +3,48 @@ import { z } from "zod"
 
 import { ArcticShiftClient } from "../client/arctic-shift-client"
 import { ResponseCache } from "../client/response-cache"
-import { COMMUNITIES, EXCLUDED_COMMUNITIES, inferTopic, selectCommunities, TOPICS } from "./catalog"
+import {
+  CATALOGUE_AUDITED_AT,
+  COMMUNITIES,
+  DEFAULT_ROUTES,
+  EXCLUDED_COMMUNITIES,
+  inferTopic,
+  MAX_SEARCH_COMMUNITIES,
+  selectCommunities,
+  selectSearchCommunities,
+  TOPICS,
+} from "./catalog"
 import { ResearchService } from "./service"
 
-export function registerResearchTools(server: ReturnType<typeof createServer>): void {
+export function registerResearchTools(server: ReturnType<typeof createServer>, version: string): void {
   const service = new ResearchService(
     new ArcticShiftClient(
-      "node:reddit-mcp:0.1.0 (independent research reader)",
+      `node:reddit-hacking-mcp:${version} (independent security research reader)`,
       new ResponseCache({ maxBytes: 12 * 1024 * 1024 }),
     ),
   )
   server.addTool({
     name: "research_catalog",
     description:
-      "Get the curated technical-community catalogue and evidence for its selection, including Windows kernel, driver, reverse-engineering and anti-cheat research. Offline; dated archive observations are not live subreddit status. Historical communities are excluded unless requested.",
+      "Get the shared hacking/security research catalogue: kernel drivers, game anti-cheat, reversing, exploit development, malware, web security, red-team, hardware and learning communities. Returns dated evidence, limits and small default routes. Offline archive observations are not live status. Reference-only sources require include_historical.",
     annotations: { readOnlyHint: true, openWorldHint: false },
     parameters: z.object({ topic: z.enum(TOPICS).optional(), include_historical: z.boolean().default(false) }),
     execute: (args) =>
       Promise.resolve(
         JSON.stringify({
-          curatedAt: "2026-12-05",
+          curatedAt: CATALOGUE_AUDITED_AT,
+          scope: "shared_built_in_catalogue",
           source: "dated_archive_audit",
           liveStatusChecked: false,
+          topics: TOPICS,
+          defaultRoutes: args.topic ? { [args.topic]: DEFAULT_ROUTES[args.topic] } : DEFAULT_ROUTES,
+          maxSearchCommunities: MAX_SEARCH_COMMUNITIES,
           communities: args.topic
             ? selectCommunities(args.topic, args.include_historical)
             : COMMUNITIES.filter((item) => args.include_historical || item.tier !== "historical"),
           excluded: EXCLUDED_COMMUNITIES,
           notice:
-            "Chosen for observed technical relevance, not certified as the best or as a source of working bypasses. Counts and activity in archives may lag Reddit.",
+            "Shared by all installations, not personal subscriptions. Chosen for observed technical relevance, not certified as the best or as working bypasses. A catalogue topic can contain more communities than one bounded search; use defaultRoutes or explicitly select up to six. Archive status may lag Reddit.",
         }),
       ),
   })
@@ -42,10 +56,17 @@ export function registerResearchTools(server: ReturnType<typeof createServer>): 
     parameters: z.object({ query: z.string().trim().min(1).max(300) }),
     execute: (args) => {
       const topic = inferTopic(args.query)
+      const selected = selectSearchCommunities(topic).map((item) => item.name)
       return Promise.resolve(
         JSON.stringify({
           topic,
-          communities: selectCommunities(topic).map((item) => item.name),
+          communities: selected,
+          additionalCommunities: selectCommunities(topic)
+            .filter((item) => !selected.includes(item.name))
+            .map((item) => item.name),
+          referenceCommunities: selectCommunities(topic, true)
+            .filter((item) => item.tier === "historical")
+            .map((item) => item.name),
           firstCall: {
             tool: "research_search",
             arguments: { query: args.query, topic, pages_per_community: 2, limit: 10 },
@@ -58,7 +79,7 @@ export function registerResearchTools(server: ReturnType<typeof createServer>): 
             "A date or vote count never proves compatibility with a particular kernel, game or anti-cheat build.",
           ],
           limits:
-            "Default research is a bounded archive scan, not a global Reddit search. The catalogue deliberately excludes dormant or unverified communities from defaults.",
+            "Default research is a bounded archive scan, not global Reddit search. At most six prioritized communities are selected. Reference-only sources are opt-in; additional communities can be searched in separate bounded calls. A generic bypass query does not imply anti-cheat.",
         }),
       )
     },
@@ -66,12 +87,12 @@ export function registerResearchTools(server: ReturnType<typeof createServer>): 
   server.addTool({
     name: "research_search",
     description:
-      "Search a curated set of technical subreddits by locally ranking bounded archived pages, avoiding the archive's unreliable full-text query endpoint. Explicitly reports scanned pages, original dates, partial query-group matches, errors and continuation cursors. Default is at most 200 posts per selected community; never claims exhaustive Reddit coverage.",
+      "Search prioritized hacking/security communities by ranking bounded archived pages. Supports kernel/driver, game anti-cheat, reversing, exploit, malware, web, red-team and hardware topics. Reports selected/additional sources, scanned pages, dates, partial matches, errors and cursors. At most six communities, default 200 posts each; not exhaustive Reddit coverage.",
     annotations: { readOnlyHint: true, openWorldHint: true },
     parameters: z.object({
       query: z.string().trim().min(1).max(300),
       topic: z.enum(TOPICS).optional(),
-      subreddits: z.array(z.string().min(2).max(24)).min(1).max(6).optional(),
+      subreddits: z.array(z.string().min(2).max(24)).min(1).max(MAX_SEARCH_COMMUNITIES).optional(),
       pages_per_community: z.number().int().min(1).max(3).default(2),
       limit: z.number().int().min(1).max(30).default(10),
       include_historical: z.boolean().default(false),

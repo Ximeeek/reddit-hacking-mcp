@@ -8,7 +8,13 @@ import type { RedditError } from "../client/errors"
 import { ValidationError } from "../client/errors"
 import type { Page, RedditPost } from "../types"
 import { normalizeSubreddit } from "../utils/reddit-identifiers"
-import { inferTopic, type ResearchTopic, selectCommunities } from "./catalog"
+import {
+  inferTopic,
+  MAX_SEARCH_COMMUNITIES,
+  type ResearchTopic,
+  selectCommunities,
+  selectSearchCommunities,
+} from "./catalog"
 import { matchQuery, queryGroups } from "./matching"
 
 export type ResearchReader = {
@@ -52,8 +58,8 @@ export class ResearchService {
     }
     const topic = options.topic ?? inferTopic(query)
     const candidates =
-      options.subreddits ?? selectCommunities(topic, options.includeHistorical).map((item) => item.name)
-    if (!candidates.length || candidates.length > 6)
+      options.subreddits ?? selectSearchCommunities(topic, options.includeHistorical).map((item) => item.name)
+    if (!candidates.length || candidates.length > MAX_SEARCH_COMMUNITIES)
       throw new ValidationError("Choose between one and six communities.")
     const communities = [
       ...new Set(
@@ -188,6 +194,13 @@ export class ResearchService {
       topic,
       generatedAt: observedAt,
       method: "bounded_archive_scan" as const,
+      selection: {
+        mode: options.subreddits ? "explicit_communities" : "prioritized_catalogue",
+        selectedCommunities: communities,
+        additionalCuratedCommunities: selectCommunities(topic, options.includeHistorical)
+          .filter((item) => !communities.includes(item.name.toLowerCase()))
+          .map((item) => item.name),
+      },
       results: ranked.slice(0, limit),
       totalMatchesInSample: ranked.length,
       coverage: {

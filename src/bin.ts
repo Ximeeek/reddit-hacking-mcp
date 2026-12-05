@@ -16,7 +16,7 @@ if (args.includes("--version") || args.includes("-v")) {
 
 if (args.includes("--help") || args.includes("-h")) {
   console.log(`
-Independent Reddit Research MCP v${__VERSION__}
+Reddit Hacking Research MCP v${__VERSION__}
 
 Usage: node dist/bin.js [options]
 
@@ -44,11 +44,12 @@ Environment Variables:
   PORT, HOST            HTTP port and bind address (defaults: 3000, 127.0.0.1)
   OAUTH_ENABLED         Set to true to require a bearer token on HTTP (token from OAUTH_TOKEN)
 
+Specialized in hacking, reversing, kernel drivers and anti-cheat research.
 Without OAuth credentials, technical research reads bounded pages from Arctic Shift.
 Use research_guide, research_catalog and research_search for curated technical topics.
 Archives may lag Reddit; results report coverage and partial matches.
 
-For more information, visit: https://github.com/Ximeeek/reddit-mcp
+For more information, visit: https://github.com/Ximeeek/reddit-hacking-mcp
 `)
   process.exit(0)
 }

@@ -1,17 +1,17 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.Ximeeek/reddit-mcp",
-  "description": "Independent Reddit research with bounded archive search and curated technical communities.",
+  "name": "io.github.Ximeeek/reddit-hacking-mcp",
+  "description": "Reddit MCP for hacking, reverse engineering, kernel drivers and anti-cheat research.",
   "repository": {
-    "url": "https://github.com/Ximeeek/reddit-mcp",
+    "url": "https://github.com/Ximeeek/reddit-hacking-mcp",
     "source": "github"
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "npm",
-      "identifier": "@ximeeek/reddit-mcp",
-      "version": "0.1.0",
+      "identifier": "@ximeeek/reddit-hacking-mcp",
+      "version": "0.2.0",
       "transport": {
         "type": "stdio"
       }

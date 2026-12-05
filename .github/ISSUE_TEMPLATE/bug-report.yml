@@ -17,7 +17,7 @@ body:
       description: Minimal steps to trigger the bug.
       placeholder: |
         1. Set env vars: REDDIT_AUTH_MODE=auto
-        2. Run: npx reddit-mcp-server
+        2. Run: node /absolute/path/to/reddit-hacking-mcp/dist/bin.js
         3. Call tool: get_reddit_post with id "abc123"
         4. See error: ...
     validations:

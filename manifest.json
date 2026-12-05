@@ -1,10 +1,10 @@
 {
   "manifest_version": "0.2",
-  "name": "reddit-mcp",
-  "display_name": "Independent Reddit Research MCP",
-  "version": "0.1.0",
-  "description": "Read Reddit archives with bounded search and a curated technical-community catalogue.",
-  "long_description": "Independent derivative of jordanburke/reddit-mcp-server under MIT. Includes 17 inherited read tools and three curated research tools. Writes are disabled by default. Keyless research scans bounded archived pages; it is not exhaustive or guaranteed live Reddit coverage. See https://github.com/Ximeeek/reddit-mcp",
+  "name": "reddit-hacking-mcp",
+  "display_name": "Reddit Hacking Research MCP",
+  "version": "0.2.0",
+  "description": "Specialized hacking, reverse-engineering, kernel/driver and anti-cheat research on Reddit.",
+  "long_description": "Independent MIT derivative of jordanburke/reddit-mcp-server, specialized in hacking and security research: kernel drivers, reverse engineering, game anti-cheat, vulnerability research, malware analysis, web security and hardware. Includes curated community routing, bounded archive scans and source provenance. Shared catalogue, not a personal subscription list. Writes are disabled by default. Archives are not exhaustive or guaranteed live Reddit coverage. See https://github.com/Ximeeek/reddit-hacking-mcp",
   "author": {
     "name": "Jordan Burke",
     "email": "jordan.burke@gmail.com",
@@ -12,7 +12,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Ximeeek/reddit-mcp"
+    "url": "https://github.com/Ximeeek/reddit-hacking-mcp"
   },
   "icon": "assets/reddit-mcp-server-icon.png",
   "server": {
@@ -115,7 +115,7 @@
       "description": "Rank a bounded archived sample with explicit coverage"
     }
   ],
-  "keywords": ["reddit", "social-media", "api", "mcp", "write", "post", "comment", "search", "analysis"],
+  "keywords": ["reddit", "mcp", "hacking", "reverse-engineering", "kernel", "anti-cheat", "security-research"],
   "license": "MIT",
   "user_config": {
     "reddit_client_id": {
@@ -168,5 +168,5 @@
       "sensitive": false
     }
   },
-  "homepage": "https://github.com/Ximeeek/reddit-mcp"
+  "homepage": "https://github.com/Ximeeek/reddit-hacking-mcp"
 }

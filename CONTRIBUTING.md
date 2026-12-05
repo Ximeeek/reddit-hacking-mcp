@@ -1,6 +1,6 @@
-# Contributing to reddit-mcp
+# Contributing to reddit-hacking-mcp
 
-This is an independent derivative maintained in Ximeeek/reddit-mcp, based on
+This is an independent derivative maintained in Ximeeek/reddit-hacking-mcp, based on
 jordanburke/reddit-mcp-server under the MIT license. Preserve its copyright
 notice and identify upstream-derived work accurately. It is not an official
 Reddit project.

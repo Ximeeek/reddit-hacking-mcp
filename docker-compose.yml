@@ -1,8 +1,8 @@
 services:
-  reddit-mcp:
+  reddit-hacking-mcp:
     build: .
     # Or use the published image:
-    # image: ghcr.io/jordanburke/reddit-mcp-server:latest
+    # Use the local build for this independent derivative.
     ports:
       - "3000:3000"
     env_file:

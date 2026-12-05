@@ -1,7 +1,8 @@
-# reddit-mcp
+# reddit-hacking-mcp
 
-Independent Reddit research MCP with a small curated technical-community
-catalogue, bounded archive search and explicit source coverage.
+Specialized Reddit MCP for hacking, reverse engineering, kernel/driver
+research and game anti-cheat analysis. It combines curated communities,
+bounded archive search and explicit source coverage.
 
 Derived from [jordanburke/reddit-mcp-server](https://github.com/jordanburke/reddit-mcp-server)
 under its MIT license. Original Git history and copyright are retained.
@@ -36,17 +37,16 @@ No post, comment, vote, private message or account change is made by research.
 Requirements: Node.js 22+ and the pnpm version pinned by `packageManager`.
 
 ```sh
-git clone https://github.com/Ximeeek/reddit-mcp.git
-cd reddit-mcp
+git clone https://github.com/Ximeeek/reddit-hacking-mcp.git
+cd reddit-hacking-mcp
 corepack enable
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm build
 pnpm test:mcp
 ```
 
-While the repository is private, cloning requires your own GitHub access.
-The package is deliberately marked `private: true` and is **not published to
-npm or the MCP Registry**. Do not use `npx reddit-mcp-server` to start this
+The GitHub repository is public. The package is deliberately marked
+`private: true` and is **not published to npm or the MCP Registry**. Do not use `npx reddit-mcp-server` to start this
 project: that starts the upstream package.
 
 Register a local stdio server in your MCP client:
@@ -54,9 +54,9 @@ Register a local stdio server in your MCP client:
 ```json
 {
   "mcpServers": {
-    "reddit": {
+    "reddit-hacking": {
       "command": "node",
-      "args": ["/absolute/path/to/reddit-mcp/dist/bin.js"],
+      "args": ["/absolute/path/to/reddit-hacking-mcp/dist/bin.js"],
       "env": { "REDDIT_ENABLE_WRITES": "false" }
     }
   }
@@ -69,8 +69,21 @@ The repository's `.mcp.json` is a development example relative to its root.
 ## Research workflow
 
 Start with `research_guide({"query":"kernel driver bypass ac"})`.
-Its default anti-cheat route searches ReverseEngineering, ExploitDev and
-AskReverseEngineering. Other topic routes add lowlevel or osdev.
+Its default anti-cheat route searches ReverseEngineering, ExploitDev,
+AskReverseEngineering and cheatengine. Thirteen routes cover Windows/Linux
+kernels, game reversing, general reversing, exploit development, malware,
+web security, red-team, hardware, learning and systems research.
+
+The built-in catalogue is **shared by everyone**: 28 standard sources plus
+six reference-only archives. It is not a private subscription list. The
+[expanded audit](docs/source-audit-2026-12-05.md) evaluates 38 additional
+candidate names and records exclusions, evidence and sampling limits.
+
+`research_catalog` returns the wider catalogue. `research_guide` chooses a
+prioritized route of at most six communities and also names additional
+relevant sources. `authentication bypass` routes to web security, `EDR` or
+`UAC` to red-team, and explicit `EAC`/`Faceit` to anti-cheat. Generic bypass
+wording does not imply anti-cheat.
 
 ```json
 {
@@ -96,6 +109,8 @@ reported technique works against an installed kernel, game or anti-cheat.
 Use the returned `subreddit` and `id` with `get_reddit_post` and
 `get_post_comments`. Continue selected sources by passing the returned
 `nextBeforeByCommunity` as `next_before_by_community` with the same query.
+With `include_historical: true`, up to two of the six slots are reserved
+for reference-only communities; they are excluded by default.
 No hits means no matches in the reported sample; it does not mean no such
 Reddit discussion exists.
 

@@ -37,7 +37,7 @@ if [ ! -d "dist" ]; then
 fi
 
 # Clean up previous builds
-rm -f reddit-mcp-server.mcpb
+rm -f reddit-hacking-mcp.mcpb
 rm -rf bundle-temp
 
 # Create temp directory
@@ -58,7 +58,7 @@ npm install --production --silent 2>/dev/null || pnpm install --prod --silent
 
 # Create the .mcpb file
 echo "Creating .mcpb bundle..."
-zip -r ../reddit-mcp-server.mcpb . -q
+zip -r ../reddit-hacking-mcp.mcpb . -q
 
 # Clean up
 cd ..
@@ -66,7 +66,7 @@ rm -rf bundle-temp
 
 # Verify the bundle structure
 echo "Verifying bundle structure..."
-if unzip -l reddit-mcp-server.mcpb | grep -q "manifest.json"; then
+if unzip -l reddit-hacking-mcp.mcpb | grep -q "manifest.json"; then
     echo "manifest.json found at root level"
 else
     echo "Error: manifest.json not at root level!"
@@ -75,6 +75,6 @@ fi
 
 echo ""
 echo "Desktop Extension created successfully!"
-ls -lh reddit-mcp-server.mcpb
+ls -lh reddit-hacking-mcp.mcpb
 echo ""
 echo "To use: Upload to GitHub Releases and users can download and open it."

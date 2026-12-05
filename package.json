@@ -1,8 +1,8 @@
 {
-  "name": "@ximeeek/reddit-mcp",
-  "version": "0.1.0",
+  "name": "@ximeeek/reddit-hacking-mcp",
+  "version": "0.2.0",
   "private": true,
-  "description": "Independent Reddit research MCP with bounded archive search, explicit coverage and curated technical communities.",
+  "description": "Specialized Reddit MCP for hacking, reverse engineering, kernel drivers and game anti-cheat research with curated communities and explicit archive coverage.",
   "type": "module",
   "main": "dist/index.js",
   "module": "./dist/index.js",
@@ -15,7 +15,7 @@
     }
   },
   "bin": {
-    "reddit-mcp-server": "dist/bin.js"
+    "reddit-hacking-mcp": "dist/bin.js"
   },
   "files": [
     "dist/",
@@ -51,17 +51,17 @@
   "keywords": [
     "mcp",
     "reddit",
-    "api",
-    "model-context-protocol",
-    "claude",
-    "ai-assistant",
-    "social-media",
-    "somamcp",
-    "write",
-    "post",
-    "comment"
+    "hacking",
+    "security-research",
+    "reverse-engineering",
+    "kernel",
+    "drivers",
+    "anti-cheat",
+    "game-hacking",
+    "malware-analysis",
+    "typescript"
   ],
-  "mcpName": "io.github.Ximeeek/reddit-mcp",
+  "mcpName": "io.github.Ximeeek/reddit-hacking-mcp",
   "author": "Jordan Burke <jordan.burke@gmail.com>",
   "contributors": [
     "Ximeeek"
@@ -69,12 +69,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Ximeeek/reddit-mcp.git"
+    "url": "git+https://github.com/Ximeeek/reddit-hacking-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/Ximeeek/reddit-mcp/issues"
+    "url": "https://github.com/Ximeeek/reddit-hacking-mcp/issues"
   },
-  "homepage": "https://github.com/Ximeeek/reddit-mcp#readme",
+  "homepage": "https://github.com/Ximeeek/reddit-hacking-mcp#readme",
   "dependencies": {
     "dotenv": "^18.0.10",
     "fast-xml-parser": "^5.12.1",

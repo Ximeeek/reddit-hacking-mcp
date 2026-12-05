@@ -42,7 +42,7 @@ function validateUserAgent(userAgent: string, username?: string): void {
     console.error("[Warning] Recommended: 'platform:app_id:version (by /u/username)'")
     console.error("[Warning] Non-standard User-Agents may increase ban risk")
     if (username !== undefined) {
-      console.error(`[Warning] Consider using: 'typescript:reddit-mcp-server:${VERSION} (by /u/${username})'`)
+      console.error(`[Warning] Consider using: 'typescript:reddit-hacking-mcp:${VERSION} (by /u/${username})'`)
     }
   }
 }
@@ -54,12 +54,12 @@ function buildUserAgent(customAgent?: string, username?: string): string {
   }
 
   if (username !== undefined) {
-    const autoAgent = `typescript:reddit-mcp-server:${VERSION} (by /u/${username})`
+    const autoAgent = `typescript:reddit-hacking-mcp:${VERSION} (by /u/${username})`
     console.error(`[Setup] Auto-generated User-Agent: ${autoAgent}`)
     return autoAgent
   }
 
-  const fallbackAgent = `typescript:reddit-mcp-server:${VERSION} (by /u/anonymous)`
+  const fallbackAgent = `typescript:reddit-hacking-mcp:${VERSION} (by /u/anonymous)`
   console.error(
     "[Setup] No REDDIT_USERNAME set — using anonymous User-Agent. Set REDDIT_USERNAME for a personalized agent.",
   )
@@ -305,7 +305,7 @@ async function setupRedditClient() {
     console.error("[Setup] and the Arctic Shift archive (a free third-party Reddit archive; scores lag).")
     console.error("[Setup] Existing REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET still give live data (60-100 req/min).")
     console.error("[Setup] Reddit takes no new API access requests and closes its public API in March 2027.")
-    console.error("[Setup] See: https://github.com/jordanburke/reddit-mcp-server#reddit-is-closing-its-public-api")
+    console.error("[Setup] See: https://github.com/Ximeeek/reddit-hacking-mcp#access-and-provenance")
   } else {
     console.error("[Setup] Testing Reddit API connection...")
     const isConnected = await client.checkAuthentication()
@@ -388,9 +388,9 @@ const transportType = readEnv("TRANSPORT_TYPE").getOrElse(() => "stdio")
 const useHttp = transportType === "httpStream" || transportType === "http"
 
 const server = createServer({
-  name: "reddit-mcp",
+  name: "reddit-hacking-mcp",
   version: VERSION,
-  instructions: `Independent Reddit research MCP, derived from jordanburke/reddit-mcp-server.
+  instructions: `Specialized Reddit hacking/security research MCP for reverse engineering, kernel drivers, game anti-cheat, exploit development and related technical research. Independent derivative, derived from jordanburke/reddit-mcp-server.
 Start technical research with research_guide and research_catalog, then research_search.
 research_search scans bounded archived pages and labels partial query-group matches; it does not search all Reddit.
 Read coverage, original dates, missing groups and errors. Verify candidates using get_reddit_post and get_post_comments.
@@ -437,7 +437,7 @@ For details: https://support.reddithelp.com/hc/en-us/articles/42728983564564-Res
   streamKeepalive: { enabled: useHttp },
 })
 
-registerResearchTools(server)
+registerResearchTools(server, VERSION)
 
 // Test tool
 server.addTool({
@@ -1722,8 +1722,8 @@ async function main() {
         "[Setup] ⚠ stdin is a terminal. This server speaks MCP JSON-RPC over stdio and expects an MCP client " +
           "(Claude Desktop, Claude Code, MCP Inspector) on the other end — typed input will cause JSON parse errors.",
       )
-      console.error("[Setup]   Test interactively: npx @modelcontextprotocol/inspector npx reddit-mcp-server")
-      console.error("[Setup]   Or run as HTTP:       TRANSPORT_TYPE=httpStream npx reddit-mcp-server")
+      console.error("[Setup]   Test interactively: npx @modelcontextprotocol/inspector node dist/bin.js")
+      console.error("[Setup]   Or run as HTTP:       TRANSPORT_TYPE=httpStream node dist/bin.js")
     }
     await server.start({
       transportType: "stdio",
