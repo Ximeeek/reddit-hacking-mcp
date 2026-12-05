@@ -1,4 +1,18 @@
-# Contributing to reddit-mcp-server
+# Contributing to reddit-mcp
+
+This is an independent derivative maintained in Ximeeek/reddit-mcp, based on
+jordanburke/reddit-mcp-server under the MIT license. Preserve its copyright
+notice and identify upstream-derived work accurately. It is not an official
+Reddit project.
+
+Use Conventional Commits: `type(scope): imperative summary`. Keep fixes,
+features and documentation in focused commits. Preserve configured commit
+signing. Never commit credentials, cookies, browser profiles, raw live
+captures or user-specific client configuration.
+
+The following contribution review rules apply to outside pull requests.
+Maintainer work explicitly requested for this derivative is already scoped.
+
 
 ## PR Scope Rules
 

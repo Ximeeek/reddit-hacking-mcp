@@ -1,78 +1,10 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.jordanburke/reddit-mcp-server",
-  "description": "Reddit MCP server with full read/write - posts, comments, search, and content creation.",
+  "name": "io.github.Ximeeek/reddit-mcp",
+  "description": "Independent Reddit research with bounded archive search and curated technical communities.",
   "repository": {
-    "url": "https://github.com/jordanburke/reddit-mcp-server",
+    "url": "https://github.com/Ximeeek/reddit-mcp",
     "source": "github"
   },
-  "version": "2.0.3",
-  "packages": [
-    {
-      "registryType": "npm",
-      "identifier": "reddit-mcp-server",
-      "version": "2.0.3",
-      "transport": {
-        "type": "stdio"
-      },
-      "environmentVariables": [
-        {
-          "name": "REDDIT_CLIENT_ID",
-          "description": "Reddit app client ID (optional - live Reddit data; without it, reads come from RSS feeds and the Arctic Shift archive)",
-          "isRequired": false,
-          "format": "string",
-          "isSecret": false
-        },
-        {
-          "name": "REDDIT_CLIENT_SECRET",
-          "description": "Reddit app client secret",
-          "isRequired": false,
-          "format": "string",
-          "isSecret": true
-        },
-        {
-          "name": "REDDIT_USERNAME",
-          "description": "Reddit username (required for write operations)",
-          "isRequired": false,
-          "format": "string",
-          "isSecret": false
-        },
-        {
-          "name": "REDDIT_PASSWORD",
-          "description": "Reddit password (required for write operations)",
-          "isRequired": false,
-          "format": "string",
-          "isSecret": true
-        },
-        {
-          "name": "REDDIT_AUTH_MODE",
-          "description": "Authentication mode: auto or authenticated (anonymous is a deprecated alias for keyless)",
-          "isRequired": false,
-          "format": "string",
-          "isSecret": false
-        },
-        {
-          "name": "REDDIT_SAFE_MODE",
-          "description": "Write safeguards: off, standard (default), or strict",
-          "isRequired": false,
-          "format": "string",
-          "isSecret": false
-        },
-        {
-          "name": "REDDIT_BOT_DISCLOSURE",
-          "description": "Bot disclosure footer: auto or off (default)",
-          "isRequired": false,
-          "format": "string",
-          "isSecret": false
-        },
-        {
-          "name": "REDDIT_BOT_FOOTER",
-          "description": "Custom bot footer text (used with REDDIT_BOT_DISCLOSURE=auto)",
-          "isRequired": false,
-          "format": "string",
-          "isSecret": false
-        }
-      ]
-    }
-  ]
+  "version": "0.1.0"
 }

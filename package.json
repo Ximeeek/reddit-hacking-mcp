@@ -1,7 +1,8 @@
 {
-  "name": "reddit-mcp-server",
-  "version": "2.0.3",
-  "description": "A Model Context Protocol (MCP) server for Reddit with full read AND write operations - create posts, reply, edit, and delete content.",
+  "name": "@ximeeek/reddit-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Independent Reddit research MCP with bounded archive search, explicit coverage and curated technical communities.",
   "type": "module",
   "main": "dist/index.js",
   "module": "./dist/index.js",
@@ -33,13 +34,13 @@
     "test": "ts-builds test",
     "test:watch": "ts-builds test:watch",
     "test:coverage": "ts-builds test:coverage",
-    "build": "NODE_ENV=production ts-builds build",
+    "build": "cross-env NODE_ENV=production ts-builds build",
     "dev": "ts-builds dev",
     "build:watch": "tsdown --watch",
     "check:versions": "tsx scripts/check-versions.ts",
     "prepublishOnly": "pnpm check:versions && pnpm run ci",
     "inspect": "pnpm build && npx @modelcontextprotocol/inspector dist/index.js",
-    "start": "pnpm build && npx reddit-mcp-server",
+    "start": "node dist/bin.js",
     "serve": "pnpm build && node dist/index.js",
     "serve:dev": "tsx watch src/index.ts",
     "build:mcpb": "./scripts/build-mcpb.sh"
@@ -58,17 +59,18 @@
     "post",
     "comment"
   ],
-  "mcpName": "io.github.jordanburke/reddit-mcp-server",
+  "mcpName": "io.github.Ximeeek/reddit-mcp",
   "author": "Jordan Burke <jordan.burke@gmail.com>",
+  "contributors": ["Ximeeek"],
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/jordanburke/reddit-mcp-server.git"
+    "url": "git+https://github.com/Ximeeek/reddit-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/jordanburke/reddit-mcp-server/issues"
+    "url": "https://github.com/Ximeeek/reddit-mcp/issues"
   },
-  "homepage": "https://github.com/jordanburke/reddit-mcp-server#readme",
+  "homepage": "https://github.com/Ximeeek/reddit-mcp#readme",
   "dependencies": {
     "dotenv": "^18.0.10",
     "fast-xml-parser": "^5.12.1",

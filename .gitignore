@@ -18,3 +18,10 @@ coverage/
 # Built extension
 *.mcpb
 bundle-temp/
+
+# Local research and browser state (never part of the repository)
+.local/
+.research/
+playwright-report/
+test-results/
+*-live-results.json
