@@ -16,9 +16,9 @@ if (args.includes("--version") || args.includes("-v")) {
 
 if (args.includes("--help") || args.includes("-h")) {
   console.log(`
-Reddit MCP Server v${__VERSION__}
+Independent Reddit Research MCP v${__VERSION__}
 
-Usage: reddit-mcp-server [options]
+Usage: node dist/bin.js [options]
 
 Options:
   -v, --version        Show version number
@@ -26,8 +26,8 @@ Options:
 
 This is an MCP server, not an interactive CLI. In stdio mode (the default here) it
 expects an MCP client such as Claude Desktop or Claude Code on stdin/stdout.
-  Test interactively: npx @modelcontextprotocol/inspector npx reddit-mcp-server
-  Run as HTTP:        TRANSPORT_TYPE=httpStream npx reddit-mcp-server
+  Test interactively: npx @modelcontextprotocol/inspector node dist/bin.js
+  Run as HTTP:        TRANSPORT_TYPE=httpStream node dist/bin.js
 
 Environment Variables:
   REDDIT_CLIENT_ID      Reddit API client ID (optional; without it, reads are keyless)
@@ -36,6 +36,7 @@ Environment Variables:
   REDDIT_PASSWORD       Reddit password (optional, for write operations)
   REDDIT_USER_AGENT     Custom user agent (optional)
   REDDIT_AUTH_MODE      Authentication mode: auto, authenticated (default: auto; anonymous is deprecated)
+  REDDIT_ENABLE_WRITES  Expose write tools only when true (default: false)
   REDDIT_SAFE_MODE      Spam protection: off, standard, strict (default: standard)
   REDDIT_BOT_DISCLOSURE Bot disclosure footer: auto, off (default: off)
   REDDIT_BOT_FOOTER     Custom bot footer text (optional, used with REDDIT_BOT_DISCLOSURE=auto)
@@ -43,10 +44,11 @@ Environment Variables:
   PORT, HOST            HTTP port and bind address (defaults: 3000, 127.0.0.1)
   OAUTH_ENABLED         Set to true to require a bearer token on HTTP (token from OAUTH_TOKEN)
 
-Without OAuth credentials, reads come from Reddit's RSS feeds (until 2026-11-13) and the
-Arctic Shift archive. Reddit closes its public API in March 2027.
+Without OAuth credentials, technical research reads bounded pages from Arctic Shift.
+Use research_guide, research_catalog and research_search for curated technical topics.
+Archives may lag Reddit; results report coverage and partial matches.
 
-For more information, visit: https://github.com/jordanburke/reddit-mcp-server
+For more information, visit: https://github.com/Ximeeek/reddit-mcp
 `)
   process.exit(0)
 }

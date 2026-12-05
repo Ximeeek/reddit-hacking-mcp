@@ -1,0 +1,156 @@
+import { Left, Right } from "functype"
+import { describe, expect, it, vi } from "vitest"
+
+import { HttpError, type RedditError } from "../../client/errors"
+import type { Page, RedditPost } from "../../types"
+import { COMMUNITIES, inferTopic, selectCommunities } from "../catalog"
+import { ResearchService } from "../service"
+
+const NOW = Date.parse("2026-12-05T12:00:00Z")
+const post = (id: string, title: string, subreddit = "ReverseEngineering", time = NOW / 1000 - 100): RedditPost => ({
+  id,
+  title,
+  subreddit,
+  author: "fixture_author",
+  selftext: "Synthetic test content",
+  createdUtc: time,
+  score: 0,
+  numComments: 0,
+  upvoteRatio: 0,
+  over18: false,
+  edited: false,
+  isSelf: true,
+  permalink: `/r/${subreddit}/comments/${id}/fixture/`,
+})
+const page = (items: readonly RedditPost[], after?: string): Page<RedditPost> => ({
+  items,
+  source: "arctic",
+  ...(after ? { after } : {}),
+})
+
+describe("curated source selection", () => {
+  it("routes anti-cheat wording and excludes historical communities by default", () => {
+    expect(inferTopic("kernel driver bypass ac")).toBe("anti_cheat")
+    expect(selectCommunities("anti_cheat").some((item) => item.name === "ReverseEngineering")).toBe(true)
+    expect(selectCommunities("anti_cheat").some((item) => item.tier === "historical")).toBe(false)
+    expect(selectCommunities("anti_cheat", true).some((item) => item.name === "anticheat")).toBe(true)
+  })
+  it("does not recommend an unverified community merely for its name", () => {
+    expect(COMMUNITIES.some((item) => item.name === "WindowsKernel")).toBe(false)
+    expect(COMMUNITIES.every((item) => item.evidenceSource === "arctic_shift_archive")).toBe(true)
+  })
+})
+
+describe("bounded research search", () => {
+  it("reports partial group matches and excludes classifieds", async () => {
+    const listSubredditPosts = vi
+      .fn()
+      .mockResolvedValue(
+        Right(
+          page([
+            post("abc1", "A Windows kernel driver"),
+            post("abc2", "Kernel driver bypassing EAC"),
+            post("abc3", "Selling kernel driver bypass EAC"),
+            post("abc4", "Bread recipes"),
+          ]),
+        ),
+      )
+    const service = new ResearchService({ listSubredditPosts }, () => NOW)
+    const result = await service.search("kernel driver bypass ac", { subreddits: ["ReverseEngineering"] })
+    expect(result.results.map((item) => item.id)).toEqual(["abc2", "abc1"])
+    expect(result.results[0]!.match).toBe("all_query_groups")
+    expect(result.results[1]!.missingGroups).toEqual(["bypass", "ac"])
+    expect(result.coverage.exhaustiveRedditSearch).toBe(false)
+    expect(result.coverage.scannedPosts).toBe(4)
+    expect(result.coverage.communities[0]!.exhausted).toBe(true)
+    expect(listSubredditPosts).toHaveBeenCalledTimes(1)
+  })
+  it("requires every group when strict mode is selected", async () => {
+    const reader = { listSubredditPosts: vi.fn().mockResolvedValue(Right(page([post("abc1", "kernel driver")]))) }
+    const result = await new ResearchService(reader, () => NOW).search("kernel driver bypass", {
+      subreddits: ["ReverseEngineering"],
+      strict: true,
+    })
+    expect(result.results).toEqual([])
+  })
+  it("caps pages, deduplicates posts and returns a continuation cursor", async () => {
+    const reader = {
+      listSubredditPosts: vi
+        .fn()
+        .mockResolvedValueOnce(Right(page([post("abc1", "kernel driver")], "1796462000")))
+        .mockResolvedValueOnce(Right(page([post("abc1", "kernel driver")], "1796461000"))),
+    }
+    const result = await new ResearchService(reader, () => NOW).search("kernel driver", {
+      subreddits: ["ReverseEngineering"],
+      pagesPerCommunity: 2,
+    })
+    expect(reader.listSubredditPosts).toHaveBeenCalledTimes(2)
+    expect(result.results).toHaveLength(1)
+    expect(result.coverage.scannedPosts).toBe(1)
+    expect(result.nextBeforeByCommunity).toEqual({ reverseengineering: "1796461000" })
+    expect(reader.listSubredditPosts.mock.calls[1]![2]).toBe("1796462000")
+  })
+  it("stops all subsequent requests after a real rate limit", async () => {
+    const reader = { listSubredditPosts: vi.fn().mockResolvedValue(Left(new HttpError(429, "Rate limited"))) }
+    const result = await new ResearchService(reader, () => NOW).search("kernel driver", {
+      subreddits: ["ReverseEngineering", "lowlevel"],
+    })
+    expect(reader.listSubredditPosts).toHaveBeenCalledTimes(1)
+    expect(result.coverage.errors).toBe(2)
+    expect(result.coverage.communities[1]!.error).toContain("Skipped")
+  })
+  it("keeps useful partial evidence when another community fails", async () => {
+    const reader = {
+      listSubredditPosts: vi
+        .fn()
+        .mockResolvedValueOnce(Left(new HttpError(503, "Unavailable")))
+        .mockResolvedValueOnce(Right(page([post("abc1", "kernel driver", "lowlevel")]))),
+    }
+    const result = await new ResearchService(reader, () => NOW).search("kernel driver", {
+      subreddits: ["ReverseEngineering", "lowlevel"],
+    })
+    expect(result.results).toHaveLength(1)
+    expect(result.coverage.errors).toBe(1)
+  })
+  it("rejects name injection and unissued cursor formats before network access", async () => {
+    const reader = { listSubredditPosts: vi.fn() }
+    const service = new ResearchService(reader, () => NOW)
+    await expect(service.search("kernel", { subreddits: ["../../api/v1/me"] })).rejects.toThrow()
+    await expect(
+      service.search("kernel", { subreddits: ["lowlevel"], beforeByCommunity: { lowlevel: "123&x=y" } }),
+    ).rejects.toThrow()
+    expect(reader.listSubredditPosts).not.toHaveBeenCalled()
+  })
+  it("does not spin on non-progressing pagination", async () => {
+    const reader = {
+      listSubredditPosts: vi
+        .fn()
+        .mockResolvedValue(Right(page([post("abc1", "kernel driver", "lowlevel")], "1796462000"))),
+    }
+    const result = await new ResearchService(reader, () => NOW).search("kernel driver", {
+      subreddits: ["lowlevel"],
+      pagesPerCommunity: 3,
+    })
+    expect(reader.listSubredditPosts).toHaveBeenCalledTimes(2)
+    expect(result.coverage.communities[0]!.error).toContain("non-progressing")
+  })
+  it("serializes concurrent research calls", async () => {
+    let running = 0
+    let peak = 0
+    const reader = {
+      listSubredditPosts: vi.fn(async () => {
+        running++
+        peak = Math.max(peak, running)
+        await new Promise((resolve) => setTimeout(resolve, 1))
+        running--
+        return Right<RedditError, Page<RedditPost>>(page([]))
+      }),
+    }
+    const service = new ResearchService(reader, () => NOW)
+    await Promise.all([
+      service.search("kernel", { subreddits: ["lowlevel"] }),
+      service.search("driver", { subreddits: ["lowlevel"] }),
+    ])
+    expect(peak).toBe(1)
+  })
+})
