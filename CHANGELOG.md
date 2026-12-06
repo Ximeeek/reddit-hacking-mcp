@@ -1,5 +1,14 @@
 # Independent derivative changes
 
+## Unreleased - 2026-12-06
+
+- Repair audit F01-F06/F10/F13-F15: token validation/refresh, exact source/context
+  checks, effective time windows, empty-result provenance and startup failure status.
+- Bound OAuth/RSS operations and RSS cache; preserve Unicode scalars and Atom
+  entity/title semantics; make local coverage and validation errors explicit.
+- Override the transitive Windows process launcher to its patched release and
+  retain the full regression evidence in docs/audit-repairs-2026-12-06.md.
+
 ## 0.2.0
 
 - Rename the derivative to reddit-hacking-mcp and identify its hacking,
@@ -71,10 +80,10 @@ A major version because HTTP clients lose `/sse` and `/ready`, and invalid argum
 ### Changed
 
 - The server runs on [somamcp](https://github.com/sapientsai/somamcp) 2.2 (MCP TypeScript SDK 2.x) instead of FastMCP. Tool names, descriptions and parameters are unchanged; tools now also carry a top-level `title`, and their input schemas are JSON Schema draft 2020-12
-- Tool errors read as plain text: `Failed to search: …` instead of `Tool 'search_reddit' execution failed: Failed to search: …`, still with `isError: true`
-- Invalid tool arguments come back as a tool result with `isError: true` (`Invalid arguments for tool 'get_user_posts': Too big: …`), not a JSON-RPC `-32602` protocol error, and the message no longer names the field
+- Tool errors read as plain text: `Failed to search: â€¦` instead of `Tool 'search_reddit' execution failed: Failed to search: â€¦`, still with `isError: true`
+- Invalid tool arguments come back as a tool result with `isError: true` (`Invalid arguments for tool 'get_user_posts': Too big: â€¦`), not a JSON-RPC `-32602` protocol error, and the message no longer names the field
 - HTTP serving is stateless: no `Mcp-Session-Id`, and `GET`/`DELETE /mcp` answer 405. MCP SDK clients handle this
-- `/health` answers JSON (`{"name":"reddit-mcp-server","status":"running"}`) instead of the text `✓ Ok`. `/health/detail` is new and takes the bearer token when `OAUTH_ENABLED=true`; with OAuth off it always answers 401
+- `/health` answers JSON (`{"name":"reddit-mcp-server","status":"running"}`) instead of the text `âœ“ Ok`. `/health/detail` is new and takes the bearer token when `OAUTH_ENABLED=true`; with OAuth off it always answers 401
 - Requests over 4 MiB get 413
 - 401 and 403 responses carry the standard reason phrases instead of custom ones; the status codes are unchanged
 - The Docker Compose health check probes `/health` instead of `/`, which was always 404
@@ -191,19 +200,19 @@ A major version because HTTP clients lose `/sse` and `/ready`, and invalid argum
 
 - Cursor pagination (`after`) on listing tools: `get_top_posts`, `browse_subreddit`, `search_reddit`, `get_user_posts`, `get_user_comments` (tools render a "more results" hint with the next cursor)
 - Rate-limit resilience: transparent HTTP 429 retry honoring `Retry-After`/`x-ratelimit-reset` with exponential-backoff fallback (`REDDIT_MAX_RETRIES`, default 3)
-- `get_subreddit_rules` — a subreddit's posting rules
-- `get_post_flairs` — available link flairs; `create_post` now accepts `flair_id`/`flair_text`
-- `get_more_comments` — expand truncated "load more" comment stubs via `/api/morechildren`
+- `get_subreddit_rules` â€” a subreddit's posting rules
+- `get_post_flairs` â€” available link flairs; `create_post` now accepts `flair_id`/`flair_text`
+- `get_more_comments` â€” expand truncated "load more" comment stubs via `/api/morechildren`
 - Authenticated-user reads: `get_me`, `get_my_overview`, `get_my_saved`
 
 ### Changed
 
-- Client error channel is now a typed discriminated ADT (`Either<RedditError, T>` — `HttpError`/`NotFoundError`/`ApiError`/`ValidationError`/`NotAuthenticatedError`/`UnknownError`) built on functype `Try`, replacing bare `Error`; observable error messages are unchanged
+- Client error channel is now a typed discriminated ADT (`Either<RedditError, T>` â€” `HttpError`/`NotFoundError`/`ApiError`/`ValidationError`/`NotAuthenticatedError`/`UnknownError`) built on functype `Try`, replacing bare `Error`; observable error messages are unchanged
 - Removed an unused duplicate set of tool modules (`src/tools/*`); tools are defined inline in the server entry
 
 ### Fixed
 
-- `get_me` no longer crashes in read-only mode — it now returns a clear `NotAuthenticatedError` when `REDDIT_USERNAME` is not configured
+- `get_me` no longer crashes in read-only mode â€” it now returns a clear `NotAuthenticatedError` when `REDDIT_USERNAME` is not configured
 - Flaky test failures caused by a duplicate `vi.mock` hoist race
 
 ## [1.0.7] - 2025-06-27

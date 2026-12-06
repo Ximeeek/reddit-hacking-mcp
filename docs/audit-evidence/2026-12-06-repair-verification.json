@@ -1,0 +1,98 @@
+{
+  "checkedAt": "2026-12-06T18:19:03.046236+00:00",
+  "repository": "C:\\Users\\jakub\\Documents\\reddit-mcp",
+  "head": "1d3dfa4e3c53f73127d1110c22ed0cff0eaa9d5a",
+  "checks": [
+    {
+      "command": [
+        "pnpm.cmd",
+        "exec",
+        "vitest",
+        "run"
+      ],
+      "exitCode": 0,
+      "seconds": 1.425,
+      "log": "reddit-1.log"
+    },
+    {
+      "command": [
+        "pnpm.cmd",
+        "exec",
+        "tsc",
+        "--noEmit"
+      ],
+      "exitCode": 0,
+      "seconds": 1.841,
+      "log": "reddit-2.log"
+    },
+    {
+      "command": [
+        "pnpm.cmd",
+        "exec",
+        "eslint",
+        "src"
+      ],
+      "exitCode": 0,
+      "seconds": 5.171,
+      "log": "reddit-3.log"
+    },
+    {
+      "command": [
+        "pnpm.cmd",
+        "exec",
+        "prettier",
+        "--check",
+        "src",
+        "scripts/mcp-audit-regressions.mjs",
+        "scripts/fixtures/audit-regressions.mjs",
+        "scripts/mcp-local-search-smoke.mjs"
+      ],
+      "exitCode": 0,
+      "seconds": 1.09,
+      "log": "reddit-4.log"
+    },
+    {
+      "command": [
+        "pnpm.cmd",
+        "run",
+        "build"
+      ],
+      "exitCode": 0,
+      "seconds": 1.579,
+      "log": "reddit-5.log"
+    },
+    {
+      "command": [
+        "pnpm.cmd",
+        "run",
+        "test:mcp"
+      ],
+      "exitCode": 0,
+      "seconds": 20.348,
+      "log": "reddit-6.log"
+    },
+    {
+      "command": [
+        "pnpm.cmd",
+        "audit",
+        "--prod",
+        "--json"
+      ],
+      "exitCode": 0,
+      "seconds": 0.573,
+      "log": "reddit-7.log"
+    },
+    {
+      "command": [
+        "npm",
+        "pack",
+        "--dry-run",
+        "--json",
+        "--ignore-scripts"
+      ],
+      "exitCode": 0,
+      "stderr": ""
+    }
+  ],
+  "allPassed": true
+}

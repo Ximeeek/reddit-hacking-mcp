@@ -1,0 +1,282 @@
+{
+  "checkedAt": "2026-12-06T18:18:41.381Z",
+  "live": false,
+  "checks": [
+    {
+      "name": "research_catalog",
+      "elapsedMs": 2,
+      "outputCharacters": 25801
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 1,
+      "outputCharacters": 1217
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 2,
+      "outputCharacters": 3361
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 1,
+      "outputCharacters": 3621
+    },
+    {
+      "name": "research_catalog",
+      "elapsedMs": 0,
+      "outputCharacters": 30889
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 1,
+      "outputCharacters": 1231
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 1199
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 1204
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 1,
+      "outputCharacters": 1243
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 1257
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 1216
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 1225
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 1,
+      "outputCharacters": 3302
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 1179
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 1217
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 1272
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 1,
+      "outputCharacters": 1194
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 1233
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 3188
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 3426
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 3358
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 1,
+      "outputCharacters": 3287
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 3334
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 3278
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 0,
+      "outputCharacters": 3358
+    },
+    {
+      "name": "research_guide",
+      "elapsedMs": 1,
+      "outputCharacters": 3257
+    }
+  ],
+  "toolCount": 20,
+  "server": {
+    "name": "reddit-hacking-mcp",
+    "version": "0.2.0"
+  },
+  "optInRegistrationPassed": true,
+  "passed": true
+}
+{
+  "checkedAt": "2026-12-06T18:18:42.123Z",
+  "network": "synthetic_only",
+  "checks": [
+    {
+      "scenario": "healthy-keyword",
+      "passed": true
+    },
+    {
+      "scenario": "warmup-keyword",
+      "passed": true
+    },
+    {
+      "scenario": "recovery",
+      "passed": true
+    },
+    {
+      "scenario": "empty-keyword",
+      "passed": true
+    },
+    {
+      "scenario": "forbidden",
+      "passed": true
+    },
+    {
+      "scenario": "rate-limit",
+      "passed": true
+    },
+    {
+      "scenario": "total-failure",
+      "passed": true
+    }
+  ],
+  "passed": true
+}
+{
+  "passed": true,
+  "network": "disabled",
+  "checks": [
+    "persistent_cli_import",
+    "gzip_and_zstd_import",
+    "corrupt_input_rejected",
+    "local_hwid_search",
+    "same_timestamp_pagination",
+    "eac_aliases",
+    "local_post_read",
+    "honest_empty_scope",
+    "cursor_scope_binding"
+  ]
+}
+{
+  "passed": true,
+  "responses": "synthetic OAuth fixtures",
+  "requests": 19,
+  "checks": [
+    "live_mode_requires_oauth",
+    "auto_prefers_oauth_over_existing_database",
+    "live_search_and_pagination",
+    "research_uses_reddit_search",
+    "eac_aliases",
+    "historical_live_results",
+    "research_fullname_cursors",
+    "401_403_429_without_fallback",
+    "no_token_in_logs"
+  ]
+}
+{
+  "checkedAt": "2026-12-06T18:19:01.261Z",
+  "network": "synthetic upstream only; no external writes",
+  "checks": [
+    {
+      "check": "empty-provenance:browse_subreddit",
+      "passed": true
+    },
+    {
+      "check": "empty-provenance:get_top_posts",
+      "passed": true
+    },
+    {
+      "check": "empty-provenance:get_user_posts",
+      "passed": true
+    },
+    {
+      "check": "empty-provenance:get_user_comments",
+      "passed": true
+    },
+    {
+      "check": "empty-thread-keeps-more-ids-and-source",
+      "passed": true
+    },
+    {
+      "check": "semantic-validation",
+      "passed": true
+    },
+    {
+      "check": "semantic-validation",
+      "passed": true
+    },
+    {
+      "check": "oauth:refresh",
+      "passed": true
+    },
+    {
+      "check": "oauth:second-401",
+      "passed": true
+    },
+    {
+      "check": "archive-source-identity:wrong-post",
+      "passed": true
+    },
+    {
+      "check": "archive-source-identity:malformed-post",
+      "passed": true
+    },
+    {
+      "check": "archive-source-identity:wrong-comment",
+      "passed": true
+    },
+    {
+      "check": "oauth-source-identity:get_reddit_post",
+      "passed": true
+    },
+    {
+      "check": "oauth-source-identity:get_post_comments",
+      "passed": true
+    },
+    {
+      "check": "malformed-oauth-fails-startup",
+      "passed": true
+    },
+    {
+      "check": "corrupt-sqlite-nonzero-exit",
+      "passed": true
+    }
+  ]
+}
+
+STDERR:
+$ node scripts/mcp-smoke.mjs && node scripts/mcp-search-smoke.mjs && node scripts/mcp-local-search-smoke.mjs && node scripts/mcp-live-search-smoke.mjs && node scripts/mcp-audit-regressions.mjs

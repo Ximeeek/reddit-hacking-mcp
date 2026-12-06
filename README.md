@@ -192,7 +192,7 @@ cause of an Arctic Shift HTTP 422 response.
 ```
 
 `archive_mode: "scan"` skips the keyword endpoint and uses local matching.
-`scan_pages` explicitly permits 1–3 pages of at most 100 posts; `limit` controls
+`scan_pages` explicitly permits 1â€“3 pages of at most 100 posts; `limit` controls
 returned matches only. Requests and retries share a 40-second time budget.
 Scanning stops earlier at the result limit, source exhaustion or an error.
 If a later page fails, earlier evidence and the retry cursor remain visible.
@@ -264,6 +264,8 @@ coverage, and genuine tool errors using synthetic upstream responses.
 `pnpm test:live` is
 optional: it checks actual archive search, a returned post, comments and the
 inherited search route. It writes a local ignored report, never credentials.
+See [audit repairs and retained checks](docs/audit-repairs-2026-12-06.md) for the
+6 December reliability fixes, operational limits and source constraints.
 See [dated validation](docs/validation.md). Unit tests use synthetic cases
 and upstream fixtures; CI does not depend on Reddit availability.
 
