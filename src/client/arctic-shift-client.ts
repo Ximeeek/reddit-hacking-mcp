@@ -22,9 +22,12 @@ import type {
 } from "../types"
 import { normalizeSubreddit, normalizeThingId, normalizeUsername } from "../utils/reddit-identifiers"
 import { ArchiveSearch, type ArchiveSearchPolicy } from "./archive-search"
+import { archiveWindow, archiveWindowParams, windowedArchivePage } from "./archive-window"
 import type { RedditError } from "./errors"
 import { ApiError, classifyRedditError, HttpError, NotFoundError, ValidationError } from "./errors"
 import {
+  assertCommentContext,
+  assertPostIdentity,
   collectMoreIds,
   parseCommentData,
   parseCommentTree,
@@ -129,7 +132,7 @@ function singleSubreddit(subreddit: string): string {
 
 // True for a cursor this client issued (a created_utc in seconds), false for e.g. an RSS fullname.
 export function isArchiveCursor(after: string): boolean {
-  return CURSOR_PATTERN.test(after)
+  return CURSOR_PATTERN.test(after) || /^aw1:/.test(after)
 }
 
 // Arctic's `after` accepts offsets from now, so Reddit's time filters map directly.
@@ -202,10 +205,17 @@ export class ArcticShiftClient {
     const { status, body, resetSeconds } =
       cached !== undefined ? { ...cached, resetSeconds: Option.none<number>() } : await this.fetchBody(url, deadline)
 
-    const json = Try(() => JSON.parse(body) as ArcticResponse<T>).getOrElse(() => ({
+    const decoded: unknown = Try(() => JSON.parse(body) as unknown).getOrElse(() => ({
       data: null,
       error: `HTTP ${status}`,
     }))
+    if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded) || !("data" in decoded))
+      throw new ApiError("Archive returned an invalid response envelope.")
+    const json = decoded as ArcticResponse<T>
+    if (json.error !== undefined && typeof json.error !== "string")
+      throw new ApiError("Archive returned an invalid error envelope.")
+    if (json.data !== null && !Array.isArray(json.data))
+      throw new ApiError("Archive returned a non-array source payload.")
     if (status < 200 || status >= 300 || json.error !== undefined || json.data === null) {
       const detail = (json.error ?? `HTTP ${status}`).slice(0, ERROR_TEXT_MAX_LENGTH)
       const queryTimeout = [408, 422, 500, 502, 503, 504].includes(status) && /timeout|timed out/i.test(detail)
@@ -253,18 +263,25 @@ export class ArcticShiftClient {
     limit: number = 25,
     after?: string,
     range?: { readonly since: number; readonly until: number },
+    timeFilter?: string,
+    requestedSort: string = "new",
   ): Promise<Either<RedditError, Page<RedditPost>>> {
     const context = `Failed to list r/${subreddit} from the Arctic Shift archive`
     const attempt = await Try.async(async (): Promise<Page<RedditPost>> => {
       const size = clampLimit(limit)
+      const window =
+        timeFilter !== undefined
+          ? archiveWindow(["top", "controversial"].includes(requestedSort) ? timeFilter : "all", after)
+          : undefined
       const posts = await this.request<readonly RedditApiPostData[]>("/posts/search", {
         subreddit: singleSubreddit(subreddit),
         sort: "desc",
         limit: String(size),
-        ...cursorParam(after),
+        ...(window ? archiveWindowParams(window) : cursorParam(after)),
         ...(range !== undefined ? { after: String(range.since), before: after ?? String(range.until) } : {}),
       })
-      return pageOf(posts.map(parsePostData), size)
+      const parsed = posts.map(parsePostData)
+      return window ? windowedArchivePage(parsed, size, window, requestedSort, timeFilter) : pageOf(parsed, size)
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
@@ -322,42 +339,66 @@ export class ArcticShiftClient {
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
 
-  async getPost(postId: string): Promise<Either<RedditError, RedditPost>> {
+  async getPost(postId: string, subreddit?: string): Promise<Either<RedditError, RedditPost>> {
     const context = `Failed to get post ${postId} from the Arctic Shift archive`
-    const attempt = await Try.async(async (): Promise<RedditPost> => this.fetchPost(postId))
+    const attempt = await Try.async(async (): Promise<RedditPost> => {
+      const post = await this.fetchPost(postId)
+      assertPostIdentity(post, postId, subreddit)
+      return post
+    })
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
 
   private async fetchPost(postId: string): Promise<RedditPost> {
+    if (/^t(?!3_)[0-9]+_/i.test(postId))
+      throw new ValidationError("Post reads require a post ID (t3_), not another entity kind.")
     const posts = await this.request<readonly RedditApiPostData[]>("/posts/ids", { ids: normalizeThingId(postId) })
     const post = posts.at(0)
     if (post === undefined) {
       throw new NotFoundError(`Post ${postId} is not in the Arctic Shift archive`)
     }
-    return parsePostData(post)
+    const parsed = parsePostData(post)
+    assertPostIdentity(parsed, postId)
+    return parsed
   }
 
-  async getPostComments(postId: string, limit: number = 100): Promise<Either<RedditError, PostComments>> {
+  async getPostComments(
+    postId: string,
+    limit: number = 100,
+    subreddit?: string,
+  ): Promise<Either<RedditError, PostComments>> {
     const context = `Failed to get comments for post ${postId} from the Arctic Shift archive`
     const attempt = await Try.async(async () => {
       const post = await this.fetchPost(postId)
+      assertPostIdentity(post, postId, subreddit)
       const tree = await this.request<readonly ArcticCommentNode[]>("/comments/tree", {
         link_id: `t3_${post.id}`,
         limit: String(clampLimit(limit, MAX_COMMENT_TREE_LIMIT)),
       })
-      return { post, comments: parseCommentTree(tree, post.title), moreIds: collectMoreIds(tree) }
+      const comments = parseCommentTree(tree, post.title)
+      assertCommentContext(comments, post.id, undefined, subreddit ?? post.subreddit)
+      return { post, comments, moreIds: collectMoreIds(tree) }
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
 
   // Expand "load more" stubs by fetching the collapsed comments directly by id.
-  async getComments(commentIds: readonly string[]): Promise<Either<RedditError, readonly RedditComment[]>> {
+  async getComments(
+    commentIds: readonly string[],
+    linkId?: string,
+  ): Promise<Either<RedditError, readonly RedditComment[]>> {
     const context = "Failed to expand comments from the Arctic Shift archive"
     const attempt = await Try.async(async (): Promise<readonly RedditComment[]> => {
+      if (linkId !== undefined && /^t(?!3_)[0-9]+_/i.test(linkId))
+        throw new ValidationError("Comment expansion requires a post ID (t3_), not another entity kind.")
+      const requested = commentIds.map(normalizeThingId)
+      if (linkId !== undefined) normalizeThingId(linkId)
       const comments = await this.request<readonly RedditApiCommentTreeData[]>("/comments/ids", {
         ids: commentIds.map((id) => normalizeThingId(id)).join(","),
       })
-      return comments.map((comment) => parseCommentData(comment))
+      const parsed = comments.map((comment) => parseCommentData(comment))
+      if (linkId !== undefined) assertCommentContext(parsed, linkId, requested)
+      return parsed
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
@@ -372,6 +413,10 @@ export class ArcticShiftClient {
       if (user === undefined) {
         throw new NotFoundError(`User ${username} is not in the Arctic Shift archive`)
       }
+      if (typeof user.author !== "string" || user.author.toLowerCase() !== normalizeUsername(username).toLowerCase())
+        throw new ApiError(
+          `SOURCE_IDENTITY_MISMATCH: requested user ${username}; resolved user ${String(user.author)}.`,
+        )
       const meta = user._meta ?? {}
       const linkKarma = meta.post_karma ?? 0
       const commentKarma = meta.comment_karma ?? 0
@@ -398,17 +443,24 @@ export class ArcticShiftClient {
     username: string,
     limit: number = 25,
     after?: string,
+    timeFilter?: string,
+    requestedSort: string = "new",
   ): Promise<Either<RedditError, Page<RedditPost>>> {
     const context = `Failed to get posts for user ${username} from the Arctic Shift archive`
     const attempt = await Try.async(async (): Promise<Page<RedditPost>> => {
       const size = clampLimit(limit)
+      const window =
+        timeFilter !== undefined
+          ? archiveWindow(["top", "controversial"].includes(requestedSort) ? timeFilter : "all", after)
+          : undefined
       const posts = await this.request<readonly RedditApiPostData[]>("/posts/search", {
         author: normalizeUsername(username),
         sort: "desc",
         limit: String(size),
-        ...cursorParam(after),
+        ...(window ? archiveWindowParams(window) : cursorParam(after)),
       })
-      return pageOf(posts.map(parsePostData), size)
+      const parsed = posts.map(parsePostData)
+      return window ? windowedArchivePage(parsed, size, window, requestedSort, timeFilter) : pageOf(parsed, size)
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
@@ -417,20 +469,24 @@ export class ArcticShiftClient {
     username: string,
     limit: number = 25,
     after?: string,
+    timeFilter?: string,
+    requestedSort: string = "new",
   ): Promise<Either<RedditError, Page<RedditComment>>> {
     const context = `Failed to get comments for user ${username} from the Arctic Shift archive`
     const attempt = await Try.async(async (): Promise<Page<RedditComment>> => {
       const size = clampLimit(limit)
+      const window =
+        timeFilter !== undefined
+          ? archiveWindow(["top", "controversial"].includes(requestedSort) ? timeFilter : "all", after)
+          : undefined
       const comments = await this.request<readonly RedditApiCommentTreeData[]>("/comments/search", {
         author: normalizeUsername(username),
         sort: "desc",
         limit: String(size),
-        ...cursorParam(after),
+        ...(window ? archiveWindowParams(window) : cursorParam(after)),
       })
-      return pageOf(
-        comments.map((comment) => parseCommentData(comment)),
-        size,
-      )
+      const parsed = comments.map((comment) => parseCommentData(comment))
+      return window ? windowedArchivePage(parsed, size, window, requestedSort, timeFilter) : pageOf(parsed, size)
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
   }

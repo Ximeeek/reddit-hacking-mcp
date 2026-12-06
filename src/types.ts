@@ -102,6 +102,8 @@ export type RedditComment = {
   readonly permalink: string
   readonly depth?: number
   readonly parentId?: string
+  readonly linkId?: string
+  readonly missingBody?: boolean
 }
 
 export type RedditSubreddit = {
@@ -184,6 +186,14 @@ export type Page<T> = {
   /** A caveat to show with the results, e.g. that a ranked sort fell back to newest-first. */
   readonly notice?: string
   readonly searchCoverage?: SearchCoverage
+  readonly filterCoverage?: {
+    readonly requestedSort: string
+    readonly effectiveSort: string
+    readonly requestedTimeFilter: string
+    readonly effectiveTimeFilter: string
+    readonly sinceUtc?: string
+    readonly untilUtc?: string
+  }
 }
 
 /** A post and its flattened comment thread, plus the ids of comments collapsed into "more" stubs. */

@@ -306,7 +306,7 @@ describe("ArcticShiftClient", () => {
   describe("collapsed comments", () => {
     it("returns the ids of 'more' stubs so get_more_comments can expand them", async () => {
       mockFetch
-        .mockResolvedValueOnce(jsonResponse(fixture("posts-ids")))
+        .mockResolvedValueOnce(jsonResponse(fixture("posts-ids").replaceAll("1xgnigv", "1xbl8y1")))
         .mockResolvedValueOnce(jsonResponse(fixture("comments-tree-more")))
 
       const { comments, moreIds } = (await arctic.getPostComments("1xbl8y1", 6)).orThrow()
@@ -479,7 +479,7 @@ describe("RedditClient keyless routing", () => {
     const page = (await new RedditClient(keylessConfig).getTopPosts("programming", "week", 3)).orThrow()
 
     expect(page.source).toBe("arctic")
-    expect(page.notice).toContain("returned no posts")
+    expect(page.notice).toContain("not an Atom feed")
   })
 
   it("notes that the archive ignored a non-new sort for user posts", async () => {
@@ -487,7 +487,7 @@ describe("RedditClient keyless routing", () => {
 
     const page = (await new RedditClient(keylessConfig).getUserPosts("spez", { sort: "top", limit: 3 })).orThrow()
 
-    expect(page.notice).toContain('sort="top" was ignored')
+    expect(page.notice).toContain('sort="top" is unavailable')
   })
 
   it("adds no sort notice for a search with the default relevance sort", async () => {
@@ -508,12 +508,17 @@ describe("RedditClient keyless routing", () => {
     expect(page.notice).toContain('sort="top" was ignored')
   })
 
-  it("adds no sort notice when the caller asked for new", async () => {
+  it("reports the retained order and time filter when the caller asked for new", async () => {
     mockFetch.mockResolvedValueOnce(jsonResponse(fixture("comments-search")))
 
     const page = (await new RedditClient(keylessConfig).getUserComments("spez", { sort: "new", limit: 2 })).orThrow()
 
-    expect(page.notice).toBeUndefined()
+    expect(page.filterCoverage).toMatchObject({
+      requestedSort: "new",
+      effectiveSort: "new",
+      requestedTimeFilter: "all",
+      effectiveTimeFilter: "all",
+    })
   })
 
   it("returns the RSS error when paging with an RSS cursor, without asking the archive", async () => {

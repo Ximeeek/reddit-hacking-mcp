@@ -57,7 +57,10 @@ import {
   NotFoundError,
   ValidationError,
 } from "./errors"
+import { abortableWait, OAuthRequestBudget } from "./oauth-request"
 import {
+  assertCommentContext,
+  assertPostIdentity,
   collectMoreIds,
   parseCommentData,
   parseCommentTree,
@@ -67,7 +70,6 @@ import {
   parseSubredditSearchData,
   parseUserSearchData,
 } from "./reddit-parsers"
-import { abortableWait, OAuthRequestBudget } from "./oauth-request"
 import { ResponseCache } from "./response-cache"
 import { RssClient } from "./rss-client"
 
@@ -188,6 +190,18 @@ export class RedditClient {
 
   closeLocalArchive(): void {
     this.localArchive?.close()
+  }
+
+  getReadBackendStatus() {
+    return {
+      postSearchBackend: this.localArchive
+        ? ("local_sqlite" as const)
+        : this.keyless
+          ? ("arctic_shift" as const)
+          : ("reddit_oauth" as const),
+      remoteReadBackend: this.keyless ? ("rss_and_arctic_shift" as const) : ("reddit_oauth" as const),
+      localIndex: this.localArchive?.stats() ?? null,
+    }
   }
 
   private determineBaseUrl(): string {
@@ -538,7 +552,7 @@ export class RedditClient {
   ): Promise<Either<RedditError, Page<RedditPost>>> {
     const archivable = subreddit.trim() !== "" && !subreddit.includes("+")
     if (sort === "new" && archivable) {
-      return this.arctic.listSubredditPosts(subreddit, limit, after)
+      return this.arctic.listSubredditPosts(subreddit, limit, after, undefined, timeFilter, sort)
     }
     const rss = await this.rssClient.fetchSubredditPosts(subreddit, sort, timeFilter, limit, after)
     // Retired feeds may answer 200 with an HTML page or an empty feed, so treat "no items" as failure too.
@@ -549,10 +563,10 @@ export class RedditClient {
     // An RSS cursor (a t3_ fullname) means nothing to the archive; surface the RSS failure instead.
     const cursorFitsArchive = after === undefined || isArchiveCursor(after)
     if (rssProblem.isEmpty || !archivable || !cursorFitsArchive) return rss
-    const archived = await this.arctic.listSubredditPosts(subreddit, limit, after)
+    const archived = await this.arctic.listSubredditPosts(subreddit, limit, after, undefined, timeFilter, sort)
     return archived.map((page) => ({
       ...page,
-      notice: `The RSS feed ${rssProblem.getOrElse(() => "failed")}, so these are the newest posts from the Arctic Shift archive, not "${sort}" ranking.`,
+      notice: `The RSS feed ${rssProblem.getOrElse(() => "failed")}, so these are the newest posts from the Arctic Shift archive, not "${sort}" ranking. ${page.notice ?? ""}`,
     }))
   }
 
@@ -588,8 +602,14 @@ export class RedditClient {
         throw new HttpError(response.status, `${context}: HTTP ${response.status}`)
       }
 
-      const json = (await response.json()) as RedditApiUserResponse
-      const { data } = json
+      const json = (await response.json()) as { readonly data?: RedditApiUserResponse["data"] } | null
+      const data = json?.data
+      if (
+        !data ||
+        typeof data.name !== "string" ||
+        data.name.toLowerCase() !== normalizeUsername(username).toLowerCase()
+      )
+        throw new ApiError(`SOURCE_IDENTITY_MISMATCH: requested user ${username}; resolved user ${String(data?.name)}.`)
 
       return {
         name: data.name,
@@ -832,11 +852,13 @@ export class RedditClient {
   }
 
   async getPost(postId: string, subreddit?: string, signal?: AbortSignal): Promise<Either<RedditError, RedditPost>> {
+    if (/^t(?!3_)[0-9]+_/i.test(postId))
+      return Left(new ValidationError("Post reads require a post ID (t3_), not another entity kind."))
     if (this.localArchive)
       return Try(() => this.localArchive!.getPost(postId, subreddit)).toEither((error) =>
         classifyRedditError(error, "Local post read failed"),
       )
-    if (this.keyless) return this.arctic.getPost(postId)
+    if (this.keyless) return this.arctic.getPost(postId, subreddit)
     const context = `Failed to get post with ID ${postId}`
 
     const attempt = await Try.async(async (): Promise<RedditPost> => {
@@ -851,15 +873,35 @@ export class RedditClient {
       }
 
       if (subreddit !== undefined) {
-        const json = (await response.json()) as [RedditApiListingResponse<RedditApiPostData>, unknown]
-        return parsePostData(json[0].data.children[0].data)
+        const json = (await response.json()) as readonly [
+          {
+            readonly data?: {
+              readonly children?: ReadonlyArray<{ readonly kind: string; readonly data: RedditApiPostData }>
+            }
+          }?,
+          unknown?,
+        ]
+        const child = json[0]?.data?.children?.[0]
+        if (!child) throw new NotFoundError(`Post with ID ${postId} not found`)
+        if (child.kind !== "t3") throw new ApiError(`Invalid entity kind ${child.kind}: expected t3.`)
+        const post = parsePostData(child.data)
+        assertPostIdentity(post, id, subreddit)
+        return post
       }
 
-      const json = (await response.json()) as RedditApiInfoResponse
+      const json = (await response.json()) as {
+        readonly data?: { readonly children?: RedditApiInfoResponse["data"]["children"] }
+      }
+      if (!json.data?.children || !Array.isArray(json.data.children))
+        throw new ApiError("Invalid post response envelope.")
       if (json.data.children.length === 0) {
         throw new NotFoundError(`Post with ID ${postId} not found`)
       }
-      return parsePostData(json.data.children[0].data)
+      const child = json.data.children[0]!
+      if (child.kind !== "t3") throw new ApiError(`Invalid entity kind ${child.kind}: expected t3.`)
+      const post = parsePostData(child.data)
+      assertPostIdentity(post, id)
+      return post
     })
 
     return attempt.toEither((error) => classifyRedditError(error, context))
@@ -1184,9 +1226,9 @@ export class RedditClient {
   ): Promise<Either<RedditError, Page<RedditPost>>> {
     const { subreddit, sort = "relevance", timeFilter = "all", limit = 25, type = "link", after, before } = options
     if (this.localArchive && type === "link")
-      return Try(() => this.localArchive!.search(query, { subreddit, timeFilter, limit, after })).toEither((error) =>
-        classifyRedditError(error, "Local search failed"),
-      )
+      return Try(() =>
+        this.localArchive!.search(query, { subreddit, timeFilter, limit, after, archiveMode: options.archiveMode }),
+      ).toEither((error) => classifyRedditError(error, "Local search failed"))
     if ((!this.keyless || type !== "link") && (options.archiveMode === "scan" || (options.scanPages ?? 1) !== 1))
       return Left(new ValidationError("Archive scan options apply only to keyless post searches (type=link)."))
     if (this.keyless) {
@@ -1254,7 +1296,9 @@ export class RedditClient {
       readonly limit?: number
     } = {},
   ): Promise<Either<RedditError, PostComments>> {
-    if (this.keyless) return this.arctic.getPostComments(postId, options.limit)
+    if (/^t(?!3_)[0-9]+_/i.test(postId))
+      return Left(new ValidationError("Comment reads require a post ID (t3_), not another entity kind."))
+    if (this.keyless) return this.arctic.getPostComments(postId, options.limit, subreddit)
     const { sort = "best", limit = 100 } = options
     const params = new URLSearchParams({
       sort,
@@ -1272,12 +1316,25 @@ export class RedditClient {
         throw new HttpError(response.status, `Failed to get comments: HTTP ${response.status}`)
       }
 
-      const json = (await response.json()) as RedditApiPostCommentsResponse
+      const json = (await response.json()) as readonly [
+        {
+          readonly data?: {
+            readonly children?: ReadonlyArray<{ readonly kind: string; readonly data: RedditApiPostData }>
+          }
+        }?,
+        RedditApiPostCommentsResponse[1]?,
+      ]
 
-      const postData = json[0].data.children[0].data
-      const post = parsePostData(postData)
+      const child = json[0]?.data?.children?.[0]
+      if (!child) throw new NotFoundError(`Post with ID ${postId} not found`)
+      if (child.kind !== "t3") throw new ApiError(`Invalid entity kind ${child.kind}: expected t3.`)
+      const post = parsePostData(child.data)
+      assertPostIdentity(post, postId, subreddit)
 
+      if (!json[1]?.data.children || !Array.isArray(json[1].data.children))
+        throw new ApiError("Invalid comment listing response.")
       const comments = parseCommentTree(json[1].data.children, post.title)
+      assertCommentContext(comments, postId, undefined, subreddit)
 
       return { post, comments, moreIds: collectMoreIds(json[1].data.children) }
     })
@@ -1291,10 +1348,12 @@ export class RedditClient {
     linkId: string,
     commentIds: readonly string[],
   ): Promise<Either<RedditError, readonly RedditComment[]>> {
-    if (this.keyless) return this.arctic.getComments(commentIds)
+    if (this.keyless) return this.arctic.getComments(commentIds, linkId)
     const context = `Failed to expand comments for ${linkId}`
 
     const attempt = await Try.async(async (): Promise<readonly RedditComment[]> => {
+      if (/^t(?!3_)[0-9]+_/i.test(linkId))
+        throw new ValidationError("Comment expansion requires a post ID (t3_), not another entity kind.")
       const params = new URLSearchParams({
         api_type: "json",
         link_id: normalizeFullname(linkId, "t3"),
@@ -1307,9 +1366,9 @@ export class RedditClient {
 
       const json = (await response.json()) as RedditApiMoreChildrenResponse
       const things = json.json.data?.things ?? []
-      return things
-        .filter((thing) => thing.kind === "t1" && thing.data.body !== undefined)
-        .map((thing) => parseCommentData(thing.data))
+      const comments = things.filter((thing) => thing.kind === "t1").map((thing) => parseCommentData(thing.data))
+      assertCommentContext(comments, linkId, commentIds)
+      return comments
     })
 
     return attempt.toEither((error) => classifyRedditError(error, context))
@@ -1325,8 +1384,14 @@ export class RedditClient {
     } = {},
   ): Promise<Either<RedditError, Page<RedditPost>>> {
     if (this.keyless) {
-      const page = await this.arctic.getUserPosts(username, options.limit, options.after)
-      return page.map((p) => withIgnoredSortNotice(p, options.sort))
+      const page = await this.arctic.getUserPosts(
+        username,
+        options.limit,
+        options.after,
+        options.timeFilter ?? "all",
+        options.sort ?? "new",
+      )
+      return page
     }
     const { sort = "new", timeFilter = "all", limit = 25, after } = options
     const params = new URLSearchParams({
@@ -1366,8 +1431,14 @@ export class RedditClient {
     } = {},
   ): Promise<Either<RedditError, Page<RedditComment>>> {
     if (this.keyless) {
-      const page = await this.arctic.getUserComments(username, options.limit, options.after)
-      return page.map((p) => withIgnoredSortNotice(p, options.sort))
+      const page = await this.arctic.getUserComments(
+        username,
+        options.limit,
+        options.after,
+        options.timeFilter ?? "all",
+        options.sort ?? "new",
+      )
+      return page
     }
     const { sort = "new", timeFilter = "all", limit = 25, after } = options
     const params = new URLSearchParams({

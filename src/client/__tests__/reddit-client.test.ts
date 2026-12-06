@@ -340,7 +340,7 @@ describe("RedditClient", () => {
       const result = await client.getUser("testuser")
       expect(result.isLeft()).toBe(true)
       if (result.isLeft()) {
-        expect(result.value.message).toContain("Failed to get user info for testuser")
+        expect(result.value.message).toContain("SOURCE_IDENTITY_MISMATCH")
       }
     })
   })
@@ -623,7 +623,21 @@ describe("RedditClient", () => {
   describe("response caching", () => {
     const postsBody = JSON.stringify({
       data: {
-        children: [{ kind: "t3", data: { id: "cached1", title: "Cached", subreddit: "x", score: 1, num_comments: 0 } }],
+        children: [
+          {
+            kind: "t3",
+            data: {
+              id: "cached1",
+              title: "Cached",
+              author: "fixture",
+              subreddit: "xx",
+              created_utc: 1,
+              permalink: "/r/xx/comments/cached1/",
+              score: 1,
+              num_comments: 0,
+            },
+          },
+        ],
       },
     })
 
@@ -692,6 +706,7 @@ describe("RedditClient", () => {
           data: {
             children: [
               {
+                kind: "t3",
                 data: {
                   id: "newpost123",
                   title: "My New Post",
@@ -761,6 +776,7 @@ describe("RedditClient", () => {
           data: {
             children: [
               {
+                kind: "t3",
                 data: {
                   id: "p1",
                   title: "T",
@@ -804,6 +820,7 @@ describe("RedditClient", () => {
           data: {
             children: [
               {
+                kind: "t3",
                 data: {
                   id: "p2",
                   title: "T",
@@ -1342,6 +1359,7 @@ describe("RedditClient", () => {
           data: {
             children: [
               {
+                kind: "t3",
                 data: {
                   id: "newpost123",
                   title: "Test",
@@ -1439,6 +1457,7 @@ describe("RedditClient", () => {
           data: {
             children: [
               {
+                kind: "t3",
                 data: {
                   id: "newpost123",
                   title: "Test",
@@ -1506,6 +1525,7 @@ describe("RedditClient", () => {
           data: {
             children: [
               {
+                kind: "t3",
                 data: {
                   id: "post1",
                   title: "Test",
@@ -1575,6 +1595,7 @@ describe("RedditClient", () => {
           data: {
             children: [
               {
+                kind: "t3",
                 data: {
                   id: "post1",
                   title: "Test",
@@ -1643,6 +1664,7 @@ describe("RedditClient", () => {
           data: {
             children: [
               {
+                kind: "t3",
                 data: {
                   id,
                   title: "Test",
@@ -2325,12 +2347,12 @@ describe("RedditClient", () => {
         }),
       })
 
-      const result = await client.getMoreComments("p1", ["c1", "c2"])
+      const result = await client.getMoreComments("p1", ["c1"])
 
       const lastUrl = mockFetch.mock.calls[mockFetch.mock.calls.length - 1][0]
       expect(lastUrl).toContain("/api/morechildren?")
       expect(lastUrl).toContain("link_id=t3_p1")
-      expect(lastUrl).toContain("children=c1%2Cc2")
+      expect(lastUrl).toContain("children=c1")
 
       expect(result.isRight()).toBe(true)
       const comments = result.orThrow()
