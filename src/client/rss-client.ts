@@ -23,7 +23,7 @@ type AtomEntry = {
   readonly link?: { readonly "@_href"?: string }
   readonly updated?: string
   readonly published?: string
-  readonly title?: string
+  readonly title?: AtomContent
 }
 
 function contentText(content: AtomContent | undefined): string {
@@ -36,7 +36,25 @@ type AtomFeed = {
   readonly feed?: { readonly entry?: AtomEntry | readonly AtomEntry[] } | string
 }
 
-const parser = new XMLParser({ ignoreAttributes: false, removeNSPrefix: true, parseTagValue: false })
+// Decode each XML text/attribute exactly once. The parser's default decoder only
+// covers XML's five named entities, leaving numeric/HTML5 entities in feed titles.
+const parser = new XMLParser({
+  ignoreAttributes: false,
+  removeNSPrefix: true,
+  parseTagValue: false,
+  processEntities: false,
+  tagValueProcessor: (_name, value) => decodeHTML(value),
+  attributeValueProcessor: (_name, value) => decodeHTML(value),
+})
+
+function atomTitle(title: AtomContent | undefined): string {
+  if (typeof title === "string") return title
+  if (!title || typeof title["#text"] !== "string") throw new ApiError("RSS entry has no textual title.")
+  const kind = title["@_type"] ?? "text"
+  if (kind === "text") return title["#text"]
+  if (kind === "html") return decodeHTML(title["#text"].replace(/<[^>]*>/gu, ""))
+  throw new ApiError(`RSS entry title type "${kind}" is unsupported.`)
+}
 
 export function parseAtomFeed(xml: string): readonly AtomEntry[] {
   if (/<!DOCTYPE|<!ENTITY/i.test(xml) || XMLValidator.validate(xml) !== true) {
@@ -116,7 +134,7 @@ export function atomEntryToRedditPost(value: unknown): RedditPost {
   if (!Number.isFinite(createdUtc) || createdUtc < 0 || !/^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/i.test(date ?? "")) {
     throw new ApiError("RSS entry has an invalid publication date.")
   }
-  if (typeof entry.title !== "string") throw new ApiError("RSS entry has no textual title.")
+  const title = atomTitle(entry.title)
   const contentHtml = contentText(entry.content)
   const externalUrl = extractLinkUrl(contentHtml).filter((href) => {
     const target = redditIdentity(httpUrl(href, "content link"))
@@ -124,7 +142,7 @@ export function atomEntryToRedditPost(value: unknown): RedditPost {
   })
   return {
     id: postId,
-    title: entry.title,
+    title,
     author: (entry.author?.name ?? "").replace(/^\/u\//, ""),
     subreddit,
     selftext: extractSelfText(contentHtml),

@@ -49,6 +49,18 @@ describe("RSS identity and parsing regressions", () => {
     expect(post.selftext?.isWellFormed()).toBe(true)
   })
 
+  it.each([
+    ["", "&copy; &#169; &#x1F600; &eacute;", "\u00a9 \u00a9 \ud83d\ude00 \u00e9"],
+    [' type="text"', "&amp;copy; &amp;lt; &#38;copy;", "&copy; &lt; &copy;"],
+    [' type="text"', "&lt;b&gt;literal&lt;/b&gt;", "<b>literal</b>"],
+    [' type="html"', "&lt;b&gt;HTML &amp;copy;&lt;/b&gt;", "HTML \u00a9"],
+  ])("decodes Atom title XML once and honors text/html types: %s", (attributes, raw, expected) => {
+    const source = xml().replace("<title>post 0</title>", `<title${attributes}>${raw}</title>`)
+    const post = atomEntryToRedditPost(parseAtomFeed(source)[0])
+    expect(post.title).toBe(expected)
+    expect(post.title.isWellFormed()).toBe(true)
+  })
+
   it("keeps external /comments/ links as link posts", () => {
     const post = atomEntryToRedditPost(entry("abc", '<a href="https://example.test/comments/abc/">[link]</a>'))
     expect(post.isSelf).toBe(false)
