@@ -1,7 +1,9 @@
+import { Try } from "functype"
 import type { createServer } from "somamcp/node"
 import { z } from "zod"
 
 import { ArcticShiftClient } from "../client/arctic-shift-client"
+import { ValidationError } from "../client/errors"
 import type { RedditClient } from "../client/reddit-client"
 import { ResponseCache } from "../client/response-cache"
 import {
@@ -128,19 +130,35 @@ export function registerResearchTools(
     }),
     execute: async (args) => {
       const selectedService = liveService && getClient && !getClient().keyless ? liveService : service
-      const result = await selectedService.search(args.query, {
-        ...(args.topic ? { topic: args.topic } : {}),
-        ...(args.subreddits ? { subreddits: args.subreddits } : {}),
-        pagesPerCommunity: args.pages_per_community,
-        limit: args.limit,
-        includeHistorical: args.include_historical,
-        strict: args.strict,
-        ...(args.next_before_by_community ? { beforeByCommunity: args.next_before_by_community } : {}),
+      const attempt = await Try.async(async () => {
+        const result = await selectedService.search(args.query, {
+          ...(args.topic ? { topic: args.topic } : {}),
+          ...(args.subreddits ? { subreddits: args.subreddits } : {}),
+          pagesPerCommunity: args.pages_per_community,
+          limit: args.limit,
+          includeHistorical: args.include_historical,
+          strict: args.strict,
+          ...(args.next_before_by_community ? { beforeByCommunity: args.next_before_by_community } : {}),
+        })
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(result) }],
+          ...(result.coverage.scannedPosts === 0 && result.coverage.errors > 0 ? { isError: true } : {}),
+        }
       })
-      return {
-        content: [{ type: "text" as const, text: JSON.stringify(result) }],
-        ...(result.coverage.scannedPosts === 0 && result.coverage.errors > 0 ? { isError: true } : {}),
-      }
+      return attempt.fold(
+        (error) => {
+          // Unexpected failures must retain the MCP host diagnostic path.
+          // eslint-disable-next-line functype/prefer-either
+          if (!(error instanceof ValidationError)) throw error
+          const metadata = { errorCategory: "validation", code: "INVALID_RESEARCH_INPUT", message: error.message }
+          return {
+            isError: true,
+            content: [{ type: "text" as const, text: JSON.stringify(metadata) }],
+            structuredContent: metadata,
+          }
+        },
+        (result) => result,
+      )
     },
   })
 }

@@ -35,6 +35,7 @@ export function archiveSearchResult(
     query,
     observed_at: coverage.observedAt,
     requested_archive_mode: coverage.requestedMode,
+    effective_archive_mode: local ? "not_applicable" : scan ? "scan" : "auto",
     inspected_posts: coverage.scannedPosts ?? null,
     matched_posts: coverage.matchedPosts ?? null,
     returned_posts: coverage.returnedPosts,
@@ -45,7 +46,7 @@ export function archiveSearchResult(
     stop_reason: coverage.stopReason,
     source_exhausted: coverage.exhausted,
     next_cursor: page.after ?? null,
-    continuation_archive_mode: page.after ? (scan ? "scan" : "auto") : null,
+    continuation_archive_mode: page.after ? (local ? coverage.requestedMode : scan ? "scan" : "auto") : null,
     exhaustive: false,
     matching: scan || local ? "all_query_groups_with_aliases" : "upstream_keyword_search",
     searched_fields: SEARCHED_FIELDS,
@@ -69,9 +70,11 @@ export function archiveSearchResult(
   const failure = coverage.upstreamError ? `\n\nFull-text search unavailable: ${coverage.upstreamError.message}` : ""
   const interrupted = coverage.scanError ? `\n\nScan interrupted: ${coverage.scanError.message}` : ""
   const continuation = page.after
-    ? scan
-      ? `\n\nMore archive pages may be available; matching posts are not guaranteed. Continue with the same query, subreddit and time_filter, after="${page.after}", archive_mode="scan", and the desired scan_pages budget.`
-      : `\n\nMore archive results may be available. Continue with the same query, subreddit and time_filter, after="${page.after}", archive_mode="auto". The opaque cursor preserves the search direction; do not replace it with a timestamp.`
+    ? local
+      ? `\n\nMore imported records may match. Continue with the same query, subreddit and time_filter, after="${page.after}", archive_mode="${coverage.requestedMode}". Archive mode is not applicable to the selected local backend.`
+      : scan
+        ? `\n\nMore archive pages may be available; matching posts are not guaranteed. Continue with the same query, subreddit and time_filter, after="${page.after}", archive_mode="scan", and the desired scan_pages budget.`
+        : `\n\nMore archive results may be available. Continue with the same query, subreddit and time_filter, after="${page.after}", archive_mode="auto". The opaque cursor preserves the search direction; do not replace it with a timestamp.`
     : ""
   const empty = local
     ? "No matches in the imported local index."

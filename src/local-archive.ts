@@ -41,6 +41,7 @@ export type LocalSearchOptions = {
   readonly timeFilter?: string
   readonly limit?: number
   readonly after?: string
+  readonly archiveMode?: "auto" | "scan"
 }
 
 export function defaultLocalArchivePath(): string {
@@ -363,7 +364,7 @@ export class LocalArchive {
         pages: 1,
         complete: false,
         exhausted: !hasNext,
-        requestedMode: "auto",
+        requestedMode: options.archiveMode ?? "auto",
         observedAt: new Date(this.now()).toISOString(),
         pageBudget: 1,
         timeBudgetMs: 0,

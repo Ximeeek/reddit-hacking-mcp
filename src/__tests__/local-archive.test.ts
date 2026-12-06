@@ -51,6 +51,12 @@ describe.skipIf(Number(process.versions.node.split(".")[0]) < 24)("persistent lo
     expect(network).not.toHaveBeenCalled()
   })
 
+  it("retains explicit archive mode while local execution stays not applicable", () => {
+    store.importPosts([post("a1")], "synthetic_unit_fixture")
+    expect(store.search("HWID", { archiveMode: "scan" }).searchCoverage?.requestedMode).toBe("scan")
+    expect(store.search("HWID").searchCoverage?.requestedMode).toBe("auto")
+  })
+
   it("normalizes EAC product spellings without equating Faceit with EAC", () => {
     store.importPosts(
       [post("a1", "EAC analysis", "Contains HWID details"), post("a2", "Faceit HWID analysis")],

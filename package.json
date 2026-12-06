@@ -45,7 +45,7 @@
     "serve": "pnpm build && node dist/index.js",
     "serve:dev": "tsx watch src/index.ts",
     "build:mcpb": "./scripts/build-mcpb.sh",
-    "test:mcp": "node scripts/mcp-smoke.mjs && node scripts/mcp-search-smoke.mjs && node scripts/mcp-local-search-smoke.mjs && node scripts/mcp-live-search-smoke.mjs",
+    "test:mcp": "node scripts/mcp-smoke.mjs && node scripts/mcp-search-smoke.mjs && node scripts/mcp-local-search-smoke.mjs && node scripts/mcp-live-search-smoke.mjs && node scripts/mcp-audit-regressions.mjs",
     "test:live": "node scripts/mcp-smoke.mjs --live",
     "archive:sync": "node dist/archive.js sync",
     "archive:fetch": "node dist/archive.js fetch",

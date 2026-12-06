@@ -8,7 +8,6 @@ import { z } from "zod"
 
 import { getRedditClient, initializeRedditClient } from "./client/reddit-client"
 import { defaultLocalArchivePath } from "./local-archive"
-import { reportStartupFailure } from "./utils/startup-error"
 import { registerResearchTools } from "./research/tools"
 import type {
   BotDisclosureConfig,
@@ -31,6 +30,8 @@ import {
   formatUserInfo,
   truncateText,
 } from "./utils/formatters"
+import { emptyPageResult } from "./utils/page-output"
+import { reportStartupFailure } from "./utils/startup-error"
 
 // Load environment variables
 dotenv.config({ quiet: true })
@@ -118,10 +119,13 @@ const LOCAL_ARCHIVE_DISCLAIMER =
 
 // Footer naming where a page of results came from, plus any caveat the client attached.
 function sourceDisclaimer(page: Page<unknown>): string {
-  const notice = Option(page.notice).fold(
-    () => "",
-    (text) => `\n\n> **Note** — ${text}`,
-  )
+  const filterNote = page.filterCoverage ? `\n\nFilter coverage: ${JSON.stringify(page.filterCoverage)}` : ""
+  const notice =
+    filterNote +
+    Option(page.notice).fold(
+      () => "",
+      (text) => `\n\n> **Note** — ${text}`,
+    )
   if (page.source === "rss") {
     return `${notice}\n\n> **RSS mode** — scores, comment counts, and upvote ratios are unavailable. Set REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET for full data.`
   }
@@ -507,12 +511,20 @@ server.addTool({
     )}
 - Read Source: ${client.fold(
       () => "Unknown",
-      (c) => (c.keyless ? "Keyless (RSS feeds + Arctic Shift archive; scores lag)" : "Reddit API (OAuth)"),
+      (c) =>
+        JSON.stringify({
+          ...c.getReadBackendStatus(),
+          postSearchScope: c.localSearch
+            ? "imported_posts_only_no_remote_fallback"
+            : c.keyless
+              ? "bounded_archive_source"
+              : "reddit_oauth",
+        }),
     )}
 - Write Access: ${hasWriteAccess} ${hasWriteAccess === "✓" ? "Available" : "Read-only mode"}
 - Version: ${VERSION}
 
-Ready to handle Reddit API requests!`)
+Client initialized; connectivity and token admission are checked by source reads.`)
   },
 })
 
@@ -695,7 +707,11 @@ server.addTool({
       (page) => {
         const posts = page.items
         if (posts.length === 0) {
-          return `No posts found for u/${args.username} with the specified filters.`
+          return emptyPageResult(
+            `No posts returned for u/${args.username} in the reported source scope.`,
+            page,
+            nextPageHint(page.after) + sourceDisclaimer(page),
+          )
         }
 
         const postSummaries = posts
@@ -765,7 +781,11 @@ server.addTool({
       (page) => {
         const comments = page.items
         if (comments.length === 0) {
-          return `No comments found for u/${args.username} with the specified filters.`
+          return emptyPageResult(
+            `No comments returned for u/${args.username} in the reported source scope.`,
+            page,
+            nextPageHint(page.after) + sourceDisclaimer(page),
+          )
         }
 
         const commentSummaries = comments
@@ -896,7 +916,11 @@ server.addTool({
             () => "home feed",
             (sr) => `r/${sr}`,
           )
-          return `No posts found in ${location} for the specified time period.`
+          return emptyPageResult(
+            `No posts returned in ${location} for the reported source and time scope.`,
+            page,
+            nextPageHint(page.after) + sourceDisclaimer(page),
+          )
         }
 
         const postSummaries = posts
@@ -967,7 +991,11 @@ server.addTool({
           (sr) => `r/${sr}`,
         )
         if (posts.length === 0) {
-          return `No posts found in ${location}.`
+          return emptyPageResult(
+            `No posts returned in ${location} in the reported source scope.`,
+            page,
+            nextPageHint(page.after) + sourceDisclaimer(page),
+          )
         }
 
         const postSummaries = posts
@@ -1063,7 +1091,7 @@ server.addTool({
       (err) => toolError(`Failed to get subreddit rules: ${err.message}`),
       (rules) => {
         if (rules.length === 0) {
-          return `r/${args.subreddit_name} has no listed subreddit-specific rules.`
+          return `No subreddit-specific rules returned for r/${args.subreddit_name} in the reported source snapshot.${archiveDisclaimer(client)}`
         }
 
         const ruleList = rules
@@ -1698,10 +1726,6 @@ ${statsLine}- Posted: ${new Date(post.createdUtc * 1000).toLocaleString()}
 
 `
 
-        if (comments.length === 0) {
-          return `${header}No comments found for this post.`
-        }
-
         const commentSummaries = comments
           .map((comment) => {
             const indent = "└─".repeat(Math.min(comment.depth ?? 0, 3))
@@ -1724,7 +1748,14 @@ ${comment.body}
         const sortNote =
           client.keyless && args.sort !== "best" ? `\n\n> sort="${args.sort}" is not applied to archive comments.` : ""
 
-        return header + commentSummaries + moreHint + sortNote + archiveDisclaimer(client)
+        return (
+          header +
+          (commentSummaries ||
+            "No comments returned in this source snapshot; this does not establish current Reddit absence.") +
+          moreHint +
+          sortNote +
+          archiveDisclaimer(client)
+        )
       },
     )
   },
@@ -1758,7 +1789,7 @@ server.addTool({
       (err) => toolError(`Failed to expand comments: ${err.message}`),
       (comments) => {
         if (comments.length === 0) {
-          return "No additional comments were returned for those ids."
+          return `No additional comments returned for those ids in the reported source snapshot.${archiveDisclaimer(client)}`
         }
 
         const commentList = comments

@@ -52,6 +52,29 @@ describe("archive search tool response", () => {
     expect(JSON.parse(json.text)).toEqual(result.structuredContent)
   })
 
+  it("reports local requested and effective modes independently", () => {
+    const result = archiveSearchResult(
+      {
+        items: [],
+        source: "local_archive",
+        searchCoverage: {
+          ...coverage,
+          method: "local_fulltext",
+          requestedMode: "scan",
+          localIndex: { indexedPosts: 1, scopePosts: 1, sources: [], inspectedCandidates: 0 },
+        },
+      },
+      "needle",
+      "",
+      "",
+      "",
+    )
+    expect(result.structuredContent).toMatchObject({
+      requested_archive_mode: "scan",
+      effective_archive_mode: "not_applicable",
+    })
+  })
+
   it("does not invent inspected records or date coverage for upstream keyword results", () => {
     const result = archiveSearchResult(
       {

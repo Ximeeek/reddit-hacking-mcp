@@ -91,6 +91,17 @@ if (Number(process.versions.node.split(".")[0]) < 24) {
       .join("\n")
   try {
     await client.connect(transport, { timeout: 20000 })
+    const health = await client.callTool({ name: "test_reddit_mcp_server", arguments: {} })
+    assert.match(textOf(health), /local_sqlite/)
+    assert.match(textOf(health), /imported_posts_only_no_remote_fallback/)
+    assert.match(textOf(health), /indexedPosts/)
+    assert.match(textOf(health), /lastImportAt/)
+    const explicitMode = await client.callTool({
+      name: "search_reddit",
+      arguments: { query: "HWID", subreddit: "fixture", archive_mode: "scan" },
+    })
+    assert.equal(explicitMode.structuredContent.requested_archive_mode, "scan")
+    assert.equal(explicitMode.structuredContent.effective_archive_mode, "not_applicable")
     const first = await client.callTool({
       name: "search_reddit",
       arguments: { query: "HWID", subreddit: "fixture", limit: 1 },
