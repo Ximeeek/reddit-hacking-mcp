@@ -149,7 +149,8 @@ describe("RssClient", () => {
     if (result.isRight()) {
       expect(result.value.items).toHaveLength(25)
       expect(result.value.source).toBe("rss")
-      expect(result.value.after).toBeUndefined()
+      expect(result.value.after).toBe("t3_1wcm90s")
+      expect(result.value.notice).toContain("source exhaustion is unknown")
       expect(result.value.items[0]!.title).toBe("Shopify is moving from React Native back to Swift and Kotlin")
     }
 

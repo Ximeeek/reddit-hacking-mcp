@@ -86,6 +86,7 @@
   "homepage": "https://github.com/Ximeeek/reddit-hacking-mcp#readme",
   "dependencies": {
     "dotenv": "^18.0.10",
+    "entities": "^9.0.0",
     "fast-xml-parser": "^5.12.1",
     "functype": "^2.2.2",
     "somamcp": "^2.11.1",
