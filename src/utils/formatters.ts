@@ -186,9 +186,16 @@ export function formatUserInfo(user: RedditUser): FormattedUserInfo {
 const POST_CONTENT_MAX_LENGTH = 10000
 const COMMENT_CONTENT_MAX_LENGTH = 5000
 
-// Cut text to at most maxLength characters, ending in "..." when cut.
+// Budgets count UTF-16 code units, but a cut never separates a Unicode scalar value.
 export function truncateText(text: string, maxLength: number): string {
-  return text.length > maxLength ? `${text.substring(0, maxLength - 3)}...` : text
+  const limit = Number.isFinite(maxLength) ? Math.max(0, Math.floor(maxLength)) : text.length
+  if (text.length <= limit) return text
+  const suffix = ".".repeat(Math.min(3, limit))
+  const candidate = limit - suffix.length
+  const previous = text.charCodeAt(candidate - 1)
+  const next = text.charCodeAt(candidate)
+  const end = previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff ? candidate - 1 : candidate
+  return `${text.slice(0, end)}${suffix}`
 }
 
 // Link posts can carry body text too (e.g. an image post with a description), so show both.
@@ -256,8 +263,7 @@ export function formatSubredditInfo(subreddit: RedditSubreddit): FormattedSubred
     },
     description: {
       short: subreddit.publicDescription,
-      full:
-        subreddit.description.length > 300 ? `${subreddit.description.substring(0, 297)}...` : subreddit.description,
+      full: truncateText(subreddit.description, 300),
     },
     metadata: {
       created: formatTimestamp(subreddit.createdUtc),
