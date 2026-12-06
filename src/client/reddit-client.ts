@@ -67,6 +67,7 @@ import {
   parseSubredditSearchData,
   parseUserSearchData,
 } from "./reddit-parsers"
+import { abortableWait, OAuthRequestBudget } from "./oauth-request"
 import { ResponseCache } from "./response-cache"
 import { RssClient } from "./rss-client"
 
@@ -117,6 +118,12 @@ export class RedditClient {
 
   // Mutable state — inherent to a stateful HTTP client with token refresh
 
+  private readonly requestBudget: OAuthRequestBudget
+
+  private readonly authenticationBudget: OAuthRequestBudget
+
+  private authenticationInFlight?: Promise<Either<Error, void>>
+
   private accessToken?: string
 
   private tokenExpiry: number = 0
@@ -157,6 +164,18 @@ export class RedditClient {
     this.cache = config.cache?.enabled === true ? new ResponseCache({ maxBytes: config.cache.maxBytes }) : undefined
 
     this.retry = config.retry ?? { maxRetries: 3, baseDelayMs: 1000, maxDelayMs: 60000 }
+    if (
+      !Number.isSafeInteger(this.retry.maxRetries) ||
+      this.retry.maxRetries < 0 ||
+      this.retry.maxRetries > 10 ||
+      !Number.isFinite(this.retry.baseDelayMs) ||
+      this.retry.baseDelayMs < 0 ||
+      !Number.isFinite(this.retry.maxDelayMs) ||
+      this.retry.maxDelayMs < 0
+    )
+      throw new ValidationError("Invalid OAuth retry budget.")
+    this.requestBudget = new OAuthRequestBudget(config.requestPolicy)
+    this.authenticationBudget = new OAuthRequestBudget({ ...config.requestPolicy, maxPending: 1 })
     this.keyless = this.authMode === "anonymous" || (this.authMode === "auto" && !this.hasCredentials)
     if (config.localArchiveDb !== undefined && !this.keyless)
       throw new ValidationError("Local post search requires keyless/anonymous mode, not authenticated OAuth.")
@@ -185,58 +204,84 @@ export class RedditClient {
   // Low-level HTTP boundary. Returns Either<Error, Response>: a Right even for non-ok HTTP
   // statuses (callers inspect response.ok); only thrown failures (network, auth) become Left.
   private async makeRequest(path: string, options: RequestInit = {}): Promise<Either<Error, Response>> {
-    const attempt = await Try.async(async (): Promise<Response> => {
-      const url = `${this.baseUrl}${path}`
-      const method = (options.method ?? "GET").toUpperCase()
-      const cacheable = this.cache !== undefined && method === "GET"
+    const attempt = await Try.async(() =>
+      this.requestBudget.run(async (signal, deadline): Promise<Response> => {
+        const url = `${this.baseUrl}${path}`
+        const method = (options.method ?? "GET").toUpperCase()
+        const cacheable = this.cache !== undefined && method === "GET"
 
-      if (cacheable) {
-        const cached = this.cache!.get(url)
-        if (cached !== undefined) {
-          return new Response(cached.body, { status: cached.status })
+        if (cacheable) {
+          const cached = this.cache!.get(url)
+          if (cached !== undefined) {
+            return new Response(cached.body, { status: cached.status })
+          }
         }
-      }
 
-      const requiresAuth = this.authMode === "authenticated" || (this.authMode === "auto" && this.hasCredentials)
+        const requiresAuth = this.authMode === "authenticated" || (this.authMode === "auto" && this.hasCredentials)
 
-      if (requiresAuth && (Date.now() >= this.tokenExpiry || !this.authenticated)) {
-        const authResult = await this.authenticate()
-        authResult.orThrow((e) => e)
-      }
+        if (requiresAuth && (Date.now() >= this.tokenExpiry || !this.authenticated)) {
+          const authResult = await this.authenticate()
+          authResult.orThrow((e) => e)
+        }
 
-      const headers: Record<string, string> = {
-        "User-Agent": this.userAgent,
+        const headers: Record<string, string> = {
+          "User-Agent": this.userAgent,
 
-        ...(options.headers as Record<string, string> | undefined),
-      }
+          ...(options.headers as Record<string, string> | undefined),
+        }
 
-      if (requiresAuth && this.accessToken !== undefined) {
-        headers["Authorization"] = `Bearer ${this.accessToken}`
-      }
+        if (requiresAuth && this.accessToken !== undefined) {
+          headers["Authorization"] = `Bearer ${this.accessToken}`
+        }
 
-      const first = await this.fetchWithRetry(url, options, headers, path, 0)
+        const rejectedToken = this.accessToken
+        const first = await this.fetchWithRetry(url, options, headers, path, 0, signal, deadline)
+        if (first.status === 401 && this.providedAccessToken !== undefined) {
+          this.authenticated = false
+          this.tokenExpiry = 0
+        }
 
-      // 401 once-off re-auth, then retry the request (which itself honors 429 backoff).
-      const response =
-        first.status === 401 && this.authenticated && this.providedAccessToken === undefined
-          ? await this.fetchWithRetry(url, options, { ...headers, Authorization: await this.reauthorize() }, path, 0)
-          : first
+        // 401 once-off re-auth, then retry the request (which itself honors 429 backoff).
+        const response =
+          first.status === 401 && requiresAuth && this.providedAccessToken === undefined
+            ? await this.fetchWithRetry(
+                url,
+                options,
+                { ...headers, Authorization: await this.reauthorize(rejectedToken) },
+                path,
+                0,
+                signal,
+                deadline,
+              )
+            : first
 
-      // Cache successful read responses and return a fresh, readable Response.
-      // (A fetch Response body can only be consumed once, so we re-wrap the text.)
-      if (cacheable && response.ok) {
-        const text = await response.text()
-        this.cache!.set(url, text, response.status)
-        return new Response(text, { status: response.status })
-      }
+        // Cache successful read responses and return a fresh, readable Response.
+        // (A fetch Response body can only be consumed once, so we re-wrap the text.)
+        if (cacheable && response.ok) {
+          const text = await response.text()
+          this.cache!.set(url, text, response.status)
+          return new Response(text, { status: response.status })
+        }
 
-      return response
-    })
+        return response
+      }, options.signal ?? undefined),
+    )
 
     return attempt.toEither((error) => error)
   }
 
   async authenticate(): Promise<Either<Error, void>> {
+    if (this.authenticationInFlight) return this.authenticationInFlight
+    const pending = this.authenticateOnce()
+    this.authenticationInFlight = pending
+    try {
+      return await pending
+    } finally {
+      if (this.authenticationInFlight === pending) this.authenticationInFlight = undefined
+    }
+  }
+
+  private async authenticateOnce(): Promise<Either<Error, void>> {
     if (this.authMode === "anonymous") {
       this.authenticated = false
       return Right(undefined as void)
@@ -251,53 +296,81 @@ export class RedditClient {
       return Right(undefined as void)
     }
 
-    const attempt = await Try.async(async (): Promise<void> => {
-      const now = Date.now()
-      if (this.accessToken !== undefined && now < this.tokenExpiry) {
-        return
-      }
+    const attempt = await Try.async(() =>
+      this.authenticationBudget.run(async (signal): Promise<void> => {
+        const now = Date.now()
+        if (this.accessToken !== undefined && now < this.tokenExpiry) {
+          return
+        }
+        if (this.providedAccessToken !== undefined)
+          throw new NotAuthenticatedError("The supplied static OAuth token was rejected; replace REDDIT_ACCESS_TOKEN.")
 
-      const authUrl = "https://www.reddit.com/api/v1/access_token"
-      const authData = new URLSearchParams()
+        this.accessToken = undefined
+        this.tokenExpiry = 0
+        this.authenticated = false
+        const authUrl = "https://www.reddit.com/api/v1/access_token"
+        const authData = new URLSearchParams()
 
-      const { username } = this
-      const { password } = this
-      const isUserAuth = Boolean(username && password)
-      if (isUserAuth && username !== undefined && password !== undefined) {
-        authData.append("grant_type", "password")
-        authData.append("username", username)
-        authData.append("password", password)
-      } else {
-        authData.append("grant_type", "client_credentials")
-      }
+        const { username } = this
+        const { password } = this
+        const isUserAuth = Boolean(username && password)
+        if (isUserAuth && username !== undefined && password !== undefined) {
+          authData.append("grant_type", "password")
+          authData.append("username", username)
+          authData.append("password", password)
+        } else {
+          authData.append("grant_type", "client_credentials")
+        }
 
-      const credentials = Buffer.from(`${this.clientId}:${this.clientSecret}`).toString("base64")
-      const response = await fetch(authUrl, {
-        method: "POST",
-        headers: {
-          "User-Agent": this.userAgent,
-          "Content-Type": "application/x-www-form-urlencoded",
-          Authorization: `Basic ${credentials}`,
-        },
-        body: authData.toString(),
-      })
+        const credentials = Buffer.from(`${this.clientId}:${this.clientSecret}`).toString("base64")
+        const response = await this.requestBudget.fetch(
+          authUrl,
+          {
+            method: "POST",
+            headers: {
+              "User-Agent": this.userAgent,
+              "Content-Type": "application/x-www-form-urlencoded",
+              Authorization: `Basic ${credentials}`,
+            },
+            body: authData.toString(),
+          },
+          signal,
+        )
 
-      if (!response.ok) {
-        const statusText = response.statusText !== "" ? response.statusText : "Unknown Error"
-        throw new Error(`Authentication failed: ${response.status} ${statusText}`)
-      }
+        if (!response.ok) {
+          const statusText = response.statusText !== "" ? response.statusText : "Unknown Error"
+          throw new Error(`Authentication failed: ${response.status} ${statusText}`)
+        }
 
-      const data = (await response.json()) as { access_token: string; expires_in: number }
-      this.accessToken = data.access_token
-      this.tokenExpiry = now + data.expires_in * 1000
-      this.authenticated = true
-    })
+        const data: unknown = await response.json()
+        if (data === null || typeof data !== "object" || Array.isArray(data))
+          throw new ApiError("Invalid OAuth token response: expected an object.")
+        const token = (data as Record<string, unknown>).access_token
+        const expiry = (data as Record<string, unknown>).expires_in
+        if (
+          typeof token !== "string" ||
+          token.trim() === "" ||
+          /\s/.test(token) ||
+          typeof expiry !== "number" ||
+          !Number.isFinite(expiry) ||
+          expiry <= 0 ||
+          !Number.isFinite(Date.now() + expiry * 1000)
+        )
+          throw new ApiError(
+            "Invalid OAuth token response: a nonempty token and finite positive expires_in are required.",
+          )
+        signal.throwIfAborted()
+        this.accessToken = token
+        this.tokenExpiry = Date.now() + expiry * 1000
+        this.authenticated = true
+      }),
+    )
 
     return attempt.toEither((error) => error)
   }
 
   async checkAuthentication(): Promise<boolean> {
-    if (!this.authenticated) {
+    if (!this.authenticated || Date.now() >= this.tokenExpiry) {
       const result = await this.authenticate()
       return result.isRight()
     }
@@ -364,7 +437,14 @@ export class RedditClient {
   }
 
   // Re-authenticate and return a fresh Bearer header value (throws via orThrow on failure).
-  private async reauthorize(): Promise<string> {
+  private async reauthorize(rejectedToken?: string): Promise<string> {
+    if (this.providedAccessToken !== undefined)
+      throw new NotAuthenticatedError("The supplied static OAuth token was rejected; replace REDDIT_ACCESS_TOKEN.")
+    if (this.accessToken === rejectedToken) {
+      this.accessToken = undefined
+      this.tokenExpiry = 0
+      this.authenticated = false
+    }
     const result = await this.authenticate()
     result.orThrow((e) => e)
     return `Bearer ${this.accessToken}`
@@ -379,8 +459,10 @@ export class RedditClient {
     headers: Record<string, string>,
     path: string,
     attempt: number,
+    signal: AbortSignal,
+    deadline: number,
   ): Promise<Response> {
-    const response = await fetch(url, { ...options, headers })
+    const response = await this.requestBudget.fetch(url, { ...options, headers }, signal)
     if (response.status !== 429 || attempt >= this.retry.maxRetries) {
       return response
     }
@@ -389,13 +471,13 @@ export class RedditClient {
       () => Math.min(this.retry.baseDelayMs * 2 ** attempt, this.retry.maxDelayMs),
       (ms) => ms,
     )
-    if (wait > this.retry.maxDelayMs) {
+    if (wait > this.retry.maxDelayMs || Date.now() + wait >= deadline) {
       return response
     }
 
     console.error(`[RateLimit] 429 from ${path} — retry ${attempt + 1}/${this.retry.maxRetries} in ${wait}ms`)
-    await new Promise((resolve) => setTimeout(resolve, wait))
-    return this.fetchWithRetry(url, options, headers, path, attempt + 1)
+    await abortableWait(wait, signal)
+    return this.fetchWithRetry(url, options, headers, path, attempt + 1, signal, deadline)
   }
 
   // Parse a retry delay (ms) from a 429 response: prefer Retry-After (delta-seconds or
@@ -407,9 +489,10 @@ export class RedditClient {
     const retryAfter = headers.get("retry-after")
     if (retryAfter !== null && retryAfter !== "") {
       const seconds = Number(retryAfter)
-      if (!Number.isNaN(seconds)) {
+      if (Number.isFinite(seconds) && seconds >= 0) {
         return Option(seconds * 1000)
       }
+      if (!Number.isNaN(seconds)) return Option.none()
       const when = Date.parse(retryAfter)
       if (!Number.isNaN(when)) {
         return Option(Math.max(0, when - Date.now()))
@@ -419,7 +502,7 @@ export class RedditClient {
     const reset = headers.get("x-ratelimit-reset")
     if (reset !== null && reset !== "") {
       const seconds = Number(reset)
-      if (!Number.isNaN(seconds)) {
+      if (Number.isFinite(seconds) && seconds >= 0) {
         return Option(seconds * 1000)
       }
     }
@@ -748,7 +831,7 @@ export class RedditClient {
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
 
-  async getPost(postId: string, subreddit?: string): Promise<Either<RedditError, RedditPost>> {
+  async getPost(postId: string, subreddit?: string, signal?: AbortSignal): Promise<Either<RedditError, RedditPost>> {
     if (this.localArchive)
       return Try(() => this.localArchive!.getPost(postId, subreddit)).toEither((error) =>
         classifyRedditError(error, "Local post read failed"),
@@ -762,7 +845,7 @@ export class RedditClient {
         () => `/api/info.json?id=t3_${id}`,
         (sr) => `/r/${normalizeSubreddit(sr)}/comments/${id}.json`,
       )
-      const response = (await this.makeRequest(endpoint)).orThrow((e) => e)
+      const response = (await this.makeRequest(endpoint, { signal })).orThrow((e) => e)
       if (!response.ok) {
         throw new HttpError(response.status, `${context}: HTTP ${response.status}`)
       }

@@ -50,6 +50,8 @@ export type RedditClientConfig = {
   readonly botDisclosure?: BotDisclosureConfig
   readonly cache?: CacheConfig
   readonly retry?: RetryConfig
+  /** Absolute OAuth operation/body/admission limits. Primarily useful for embedding and tests. */
+  readonly requestPolicy?: { readonly maxPending?: number; readonly timeoutMs?: number; readonly maxBodyBytes?: number }
   /** Post search and post reads use this local SQLite index without network requests. */
   readonly localArchiveDb?: string
 }
