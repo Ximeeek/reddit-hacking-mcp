@@ -59,4 +59,8 @@ async function main() {
   await import("./index.js")
 }
 
-void main().catch(console.error)
+void main().catch((error: unknown) => {
+  console.error("[STARTUP_FAILED] Unable to load Reddit MCP entry point.")
+  console.error(error instanceof Error ? error.message : "Unexpected startup failure")
+  process.exitCode = 1
+})

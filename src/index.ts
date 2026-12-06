@@ -8,6 +8,7 @@ import { z } from "zod"
 
 import { getRedditClient, initializeRedditClient } from "./client/reddit-client"
 import { defaultLocalArchivePath } from "./local-archive"
+import { reportStartupFailure } from "./utils/startup-error"
 import { registerResearchTools } from "./research/tools"
 import type {
   BotDisclosureConfig,
@@ -1827,4 +1828,4 @@ process.on("SIGTERM", () => {
   process.exit(0)
 })
 
-void main().catch(console.error)
+void main().catch(reportStartupFailure)
