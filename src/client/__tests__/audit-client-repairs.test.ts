@@ -12,6 +12,23 @@ afterEach(() => {
 })
 
 describe("audit exact source and comment context", () => {
+  it("retains valid canonical user-profile post and comment permalinks", async () => {
+    const profilePost = { ...post("post1", "u_fixture"), permalink: "/user/fixture/comments/post1/title/" }
+    const profileComment = {
+      ...comment(),
+      subreddit: "u_fixture",
+      permalink: "/user/fixture/comments/post1/title/comment1/",
+    }
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ data: [profilePost] }))
+      .mockResolvedValueOnce(Response.json({ data: [profileComment] }))
+    vi.stubGlobal("fetch", fetch)
+    const client = new RedditClient(anon)
+    expect((await client.getPost("post1")).orThrow().subreddit).toBe("u_fixture")
+    expect((await client.getMoreComments("post1", ["comment1"])).orThrow()[0]?.id).toBe("comment1")
+  })
+
   it.each([
     "/r/testing/comments/different/title/",
     "/r/othercommunity/comments/post1/title/",

@@ -135,12 +135,13 @@ export function assertPostIdentity(post: RedditPost, requestedId: string, reques
   if (parsed.isEmpty)
     throw new ApiError(`SOURCE_IDENTITY_MISMATCH: requested post ${id}; invalid resolved permalink ${post.permalink}.`)
   const url = parsed.orThrow(new ApiError("Invalid post permalink."))
-  const coordinates = /^\/r\/([^/]+)\/comments\/([a-z0-9]+)(?:\/|$)/i.exec(url.pathname)
+  const coordinates = /^\/(r|user)\/([^/]+)\/comments\/([a-z0-9]+)(?:\/|$)/i.exec(url.pathname)
+  const permalinkCommunity = coordinates?.[1]?.toLowerCase() === "user" ? `u_${coordinates[2]}` : coordinates?.[2]
   if (
     url.protocol !== "https:" ||
     !/^(?:www\.|old\.|new\.)?reddit\.com$/i.test(url.hostname) ||
-    coordinates?.[2]?.toLowerCase() !== id ||
-    coordinates[1].toLowerCase() !== post.subreddit.toLowerCase()
+    coordinates?.[3]?.toLowerCase() !== id ||
+    permalinkCommunity?.toLowerCase() !== post.subreddit.toLowerCase()
   )
     throw new ApiError(
       `SOURCE_IDENTITY_MISMATCH: requested post ${id}; resolved permalink ${post.permalink} and community ${post.subreddit}.`,
@@ -177,10 +178,13 @@ export function assertCommentContext(
     const url = parsedUrl.orThrow(new ApiError("Invalid comment permalink."))
     if (url.protocol !== "https:" || !/^(?:www\.|old\.|new\.)?reddit\.com$/i.test(url.hostname))
       return [`${comment.id}:invalid permalink`]
-    const permalinkCoordinates = /^\/r\/([^/]+)\/comments\/([a-z0-9]+)(?:\/|$)/i.exec(url.pathname)
-    if (permalinkCoordinates?.[1]?.toLowerCase() !== comment.subreddit.toLowerCase())
+    const permalinkCoordinates = /^\/(r|user)\/([^/]+)\/comments\/([a-z0-9]+)(?:\/|$)/i.exec(url.pathname)
+    const permalinkCommunity =
+      permalinkCoordinates?.[1]?.toLowerCase() === "user" ? `u_${permalinkCoordinates[2]}` : permalinkCoordinates?.[2]
+    if (permalinkCommunity?.toLowerCase() !== comment.subreddit.toLowerCase())
       return [`${comment.id}:permalink community mismatch`]
-    const fromPermalink = permalinkCoordinates[2]!.toLowerCase()
+    const fromPermalink = permalinkCoordinates?.[3]?.toLowerCase()
+    if (fromPermalink === undefined) return [`${comment.id}:missing permalink post ID`]
     const topParent = comment.parentId?.startsWith("t3_") ? comment.parentId.slice(3).toLowerCase() : undefined
     return [fromLink, fromPermalink, topParent].some((value) => value !== undefined && value !== post) ||
       (subreddit !== undefined && comment.subreddit.toLowerCase() !== normalizeSubreddit(subreddit).toLowerCase())
