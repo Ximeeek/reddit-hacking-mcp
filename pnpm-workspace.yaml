@@ -16,3 +16,7 @@ publicHoistPattern:
   - "typescript"
   - "*rimraf*"
   - "*cross-env*"
+
+# Keep the transitive MCP process launcher on its Windows injection fixes.
+overrides:
+  cross-spawn: ^7.1.1
