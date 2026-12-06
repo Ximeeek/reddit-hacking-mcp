@@ -20,9 +20,9 @@ describe("specialized topic routing", () => {
     ["UAC bypass", "red_team"],
     ["kernel EDR evaluation", "red_team"],
     ["Active Directory permissions", "red_team"],
-    ["authentication bypass", "web_security"],
-    ["OAuth callback analysis", "web_security"],
-    ["IDOR", "web_security"],
+    ["authentication bypass", "web_authentication"],
+    ["OAuth callback analysis", "web_authentication"],
+    ["IDOR", "api_security"],
     ["Windows KMDF driver", "windows_kernel"],
     ["Linux kernel module", "linux_kernel"],
     ["eBPF tracing", "linux_kernel"],
@@ -45,7 +45,7 @@ describe("catalogue and bounded defaults", () => {
     expect(new Set(COMMUNITIES.map((item) => item.name.toLowerCase())).size).toBe(COMMUNITIES.length)
     for (const item of COMMUNITIES) {
       expect(item.checkedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/)
-      expect(item.evidenceSource).toBe("arctic_shift_archive")
+      expect(["arctic_shift_archive", "reddit_public_pages"]).toContain(item.evidenceSource)
       expect(item.topics.length).toBeGreaterThan(0)
       expect(item.examples.length).toBeGreaterThan(0)
       expect(item.limitations.length).toBeGreaterThan(20)

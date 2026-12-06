@@ -1,8 +1,14 @@
 # Hacking and security research communities
 
-Audit date: **2026-12-05**. This shared built-in catalogue contains **28 standard sources**
-and **6 reference-only sources**, spanning **13 topics**. It is the same for all
+Latest audit: **2026-12-06**. This shared built-in catalogue contains **36 standard sources**
+and **10 opt-in reference sources**, spanning **21 topics**. It is the same for all
 installations; it is not the maintainer's personal subscriptions.
+
+The [detailed web/bug-bounty audit](web-bug-bounty-research-2026-12-06.md)
+evaluates 22 names and documents concrete examples, source roles, eight new
+specialized routes, query variants and evidence requirements. The tables below
+retain the earlier December 5 kernel/reversing audit as historical evidence;
+consult the runtime catalogue and new audit for updated web roles and dates.
 
 Selection uses observed technical content, not a ranking by member count. Source
 names, reasons, limitations and example links live in
@@ -24,7 +30,15 @@ additional relevant communities, so an agent can continue without inventing name
 | `reverse_engineering` | r/ReverseEngineering, r/AskReverseEngineering, r/ghidra, r/IDAPro                       |
 | `exploit_development` | r/ExploitDev, r/ReverseEngineering, r/netsec, r/uic, r/securityCTF                      |
 | `malware_analysis`    | r/MalwareAnalysis, r/malware, r/ReverseEngineering, r/blueteamsec, r/uic                |
-| `web_security`        | r/bugbounty, r/netsec, r/Pentesting, r/AskNetsec                                        |
+| `web_security`        | r/bugbounty, r/websecurityresearch, r/netsec, r/websecurity, r/Pentesting, r/AskNetsec  |
+| `bug_bounty`          | r/bugbounty, r/websecurityresearch, r/netsec, r/Pentesting                              |
+| `api_security`        | r/bugbounty, r/Pentesting, r/netsec, r/websecurityresearch, r/Bugcrowd                  |
+| `web_authentication`  | r/netsec, r/bugbounty, r/websecurityresearch, r/websecurity, r/Pentesting               |
+| `web_client_security` | r/websecurityresearch, r/netsec, r/bugbounty, r/websecurity                             |
+| `web_server_security` | r/websecurityresearch, r/netsec, r/bugbounty, r/Pentesting                              |
+| `web_recon`           | r/bugbounty, r/Bugcrowd, r/netsec, r/Pentesting                                         |
+| `business_logic`      | r/bugbounty, r/Pentesting, r/AskNetsec, r/websecurity                                   |
+| `bounty_reporting`    | r/bugbounty, r/AskNetsec, r/Bugcrowd, r/Pentesting                                      |
 | `red_team`            | r/redteamsec, r/blueteamsec, r/uic, r/Pentesting, r/ActiveDirectory                     |
 | `hardware_security`   | r/hardwarehacking, r/embedded, r/ReverseEngineering, r/ghidra, r/lowlevel               |
 | `security_learning`   | r/securityCTF, r/netsecstudents, r/HackTheBox, r/tryhackme, r/AskNetsec                 |
@@ -39,7 +53,7 @@ selection remains visible in the catalogue.
 
 Routing distinguishes anti-cheat from other bypass contexts: `EAC`, `Faceit`,
 `Vanguard` and `anti-cheat` select `anti_cheat`; `UAC` or `EDR` selects
-`red_team`; `authentication bypass` selects `web_security`. A generic `bypass`
+`red_team`; `authentication bypass` selects `web_authentication`. A generic `bypass`
 question selects `security_research`, not anti-cheat. Callers can override the
 inferred topic explicitly.
 

@@ -1,3 +1,5 @@
+import { inferWebTopic, WEB_AUDITED_AT, WEB_COMMUNITIES, WEB_ROUTES, WEB_SPECIALIZED_TOPICS } from "./web"
+
 export const TOPICS = [
   "windows_kernel",
   "linux_kernel",
@@ -12,6 +14,7 @@ export const TOPICS = [
   "security_learning",
   "systems",
   "security_research",
+  ...WEB_SPECIALIZED_TOPICS,
 ] as const
 export type ResearchTopic = (typeof TOPICS)[number]
 export type Community = {
@@ -21,14 +24,20 @@ export type Community = {
   readonly reason: string
   readonly limitations: string
   readonly checkedAt: string
-  readonly evidenceSource: "arctic_shift_archive"
+  readonly evidenceSource: "arctic_shift_archive" | "reddit_public_pages"
   readonly examples: readonly string[]
+  readonly webRole?: "core" | "supporting" | "context" | "reference"
+  readonly priorEvidence?: {
+    readonly checkedAt: string
+    readonly evidenceSource: "arctic_shift_archive" | "reddit_public_pages"
+    readonly examples: readonly string[]
+  }
 }
 
-export const CATALOGUE_AUDITED_AT = "2026-12-05"
+export const CATALOGUE_AUDITED_AT = WEB_AUDITED_AT
 export const MAX_SEARCH_COMMUNITIES = 6
-const checkedAt = CATALOGUE_AUDITED_AT
-export const COMMUNITIES: readonly Community[] = [
+const checkedAt = "2026-12-05"
+const ARCHIVE_COMMUNITIES: readonly Community[] = [
   {
     name: "ReverseEngineering",
     tier: "primary",
@@ -476,7 +485,35 @@ export const COMMUNITIES: readonly Community[] = [
   },
 ]
 
+// Preserve the earlier catalogue's topics and evidence while adding the web audit.
+export const COMMUNITIES: readonly Community[] = [
+  ...ARCHIVE_COMMUNITIES.map((item) => {
+    const update = WEB_COMMUNITIES.find((web) => web.name.toLowerCase() === item.name.toLowerCase())
+    return update
+      ? {
+          ...item,
+          ...update,
+          topics: [...new Set([...item.topics, ...update.topics])],
+          priorEvidence: { checkedAt: item.checkedAt, evidenceSource: item.evidenceSource, examples: item.examples },
+        }
+      : item
+  }),
+  ...WEB_COMMUNITIES.filter(
+    (web) => !ARCHIVE_COMMUNITIES.some((item) => item.name.toLowerCase() === web.name.toLowerCase()),
+  ),
+]
+
 export const EXCLUDED_COMMUNITIES = [
+  {
+    name: "Web_Security",
+    reason:
+      "A distinct name from websecurity. The rendered page did not establish a useful post sample; an apparently empty feed does not prove inactivity. Not selected for web defaults.",
+  },
+  {
+    name: "ApplicationSecurity",
+    reason:
+      "Public-page sample mixed consulting promotion, coupons, career and basic questions. No demonstrated discovery advantage over the core web sources. Distinct from appsec.",
+  },
   {
     name: "WindowsKernel",
     reason: "Earlier archive sample yielded only a lounge post; name alone does not establish technical coverage.",
@@ -548,7 +585,7 @@ export const DEFAULT_ROUTES: Readonly<Record<ResearchTopic, readonly string[]>> 
   reverse_engineering: ["ReverseEngineering", "AskReverseEngineering", "ghidra", "IDAPro"],
   exploit_development: ["ExploitDev", "ReverseEngineering", "netsec", "uic", "securityCTF"],
   malware_analysis: ["MalwareAnalysis", "malware", "ReverseEngineering", "blueteamsec", "uic"],
-  web_security: ["bugbounty", "netsec", "Pentesting", "AskNetsec"],
+  ...WEB_ROUTES,
   red_team: ["redteamsec", "blueteamsec", "uic", "Pentesting", "ActiveDirectory"],
   hardware_security: ["hardwarehacking", "embedded", "ReverseEngineering", "ghidra", "lowlevel"],
   security_learning: ["securityCTF", "netsecstudents", "HackTheBox", "tryhackme", "AskNetsec"],
@@ -558,18 +595,17 @@ export const DEFAULT_ROUTES: Readonly<Record<ResearchTopic, readonly string[]>> 
 
 export function inferTopic(query: string): ResearchTopic {
   const text = query.normalize("NFKC").toLowerCase()
+  const namedTopic = TOPICS.find((topic) => topic === text.trim().replaceAll(" ", "_"))
+  if (namedTopic) return namedTopic
   if (/\b(anti[ -]?cheat|ac|eac|faceit|battl(?:e)?[ -]?eye|vanguard|vac)\b/.test(text)) return "anti_cheat"
   if (/\b(firmware|uart|jtag|uefi|bootrom|boot[ -]rom|hardware hacking|hardware security)\b/.test(text))
     return "hardware_security"
   if (/\b(malware|ransomware|rootkit|unpacking|malicious|infostealer)\b/.test(text)) return "malware_analysis"
   if (/\b(edr|uac|active[ -]?directory|kerberos|kerberoast|entra|red[ -]?team|adversary emulation)\b/.test(text))
     return "red_team"
-  if (
-    /\b(xss|sqli|csrf|ssrf|idor|burp|bug[ -]?bounty|web security|webapp|authentication bypass|authorization bypass|oauth)\b/.test(
-      text,
-    )
-  )
-    return "web_security"
+  const webTopic = inferWebTopic(text.normalize("NFKD").replace(/\p{M}/gu, "")).orUndefined()
+  if (webTopic) return webTopic
+  if (/\b(burp(?:suite)?|zap|owasp|wstg|asvs)\b/.test(text)) return "web_security"
   if (/\bebpf\b/.test(text) || (/\blinux\b/.test(text) && /\b(kernel|drivers?|modules?)\b/.test(text)))
     return "linux_kernel"
   if (/\b(kernel|drivers?|ioctl|kmdf|ntoskrnl|ring[ -]?0|sterownik)\b/.test(text)) return "windows_kernel"

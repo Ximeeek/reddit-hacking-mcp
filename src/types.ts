@@ -40,6 +40,8 @@ export type RetryConfig = {
 export type RedditClientConfig = {
   readonly clientId: string
   readonly clientSecret: string
+  /** Existing Reddit OAuth bearer token; never a Reddit password or session cookie. */
+  readonly accessToken?: string
   readonly userAgent: string
   readonly username?: string
   readonly password?: string
@@ -48,6 +50,8 @@ export type RedditClientConfig = {
   readonly botDisclosure?: BotDisclosureConfig
   readonly cache?: CacheConfig
   readonly retry?: RetryConfig
+  /** Post search and post reads use this local SQLite index without network requests. */
+  readonly localArchiveDb?: string
 }
 
 export type RedditUser = {
@@ -116,15 +120,58 @@ export type RedditSubreddit = {
  * for the next page (a fullname from Reddit, a created_utc timestamp from Arctic Shift); absent
  * when there are no further results. `before` pages backward.
  */
-export type PageSource = "api" | "rss" | "arctic"
+export type PageSource = "api" | "rss" | "arctic" | "local_archive"
+
+export type LocalIndexInfo = {
+  readonly indexedPosts: number
+  readonly scopePosts: number
+  readonly oldestPostAt?: string
+  readonly newestPostAt?: string
+  readonly lastImportAt?: string
+  readonly sources: readonly string[]
+  readonly inspectedCandidates: number
+}
+
+export type ArchiveSearchMode = "auto" | "scan"
+
+export type SearchSourceError = {
+  readonly message: string
+  readonly occurredAt: string
+  readonly httpStatus?: number
+}
 
 export type SearchCoverage = {
-  readonly method: "archive_fulltext" | "bounded_archive_scan"
-  readonly scannedPosts: number
+  readonly method: "archive_fulltext" | "bounded_archive_scan" | "local_fulltext"
+  readonly localIndex?: LocalIndexInfo
+  readonly order: "asc" | "desc"
+  readonly keywordPageSize?: number
+  readonly status: "ok" | "sampled" | "degraded"
+  /** Present only when this client inspected a bounded listing, not a database search count. */
+  readonly scannedPosts?: number
+  readonly matchedPosts?: number
+  readonly returnedPosts: number
   readonly pages: number
   readonly complete: boolean
-  readonly before?: string
-  readonly after?: string
+  readonly exhausted: boolean
+  readonly requestedMode: ArchiveSearchMode
+  readonly observedAt: string
+  readonly pageBudget: number
+  readonly timeBudgetMs: number
+  readonly stopReason:
+    | "upstream_page"
+    | "page_limit"
+    | "result_limit"
+    | "source_exhausted"
+    | "time_budget"
+    | "scan_error"
+    | "candidate_limit"
+  readonly oldestPostAt?: string
+  readonly newestPostAt?: string
+  readonly nextCursor?: string
+  readonly fallbackReason?: "keyword_timeout" | "keyword_cooldown"
+  readonly upstreamError?: SearchSourceError
+  readonly scanError?: SearchSourceError
+  readonly cooldownUntil?: string
 }
 
 export type Page<T> = {

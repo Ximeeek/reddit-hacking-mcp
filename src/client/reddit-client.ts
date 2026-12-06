@@ -11,7 +11,9 @@ import crypto from "crypto"
 import type { Either } from "functype"
 import { Left, Option, Right, Try } from "functype"
 
+import { LocalArchive } from "../local-archive"
 import type {
+  ArchiveSearchMode,
   BotDisclosureConfig,
   ContentRecord,
   Page,
@@ -77,12 +79,18 @@ function listingCursor(data: { readonly [key: string]: unknown }): Pick<Page<unk
   return { ...after, ...before }
 }
 
-// The archive returns newest-first only; say so when the caller asked for another order.
+// Listings are newest-first; safe keyword queries are oldest-first. Report the actual order.
 function withIgnoredSortNotice<T>(page: Page<T>, sort?: string): Page<T> {
-  if (sort === undefined || sort === "new") return page
+  const oldestFirst = page.searchCoverage?.order === "asc"
+  if (sort === undefined || (sort === "new" && !oldestFirst)) return page
   return {
     ...page,
-    notice: [page.notice, `Archive results are newest-first; sort="${sort}" was ignored.`].filter(Boolean).join(" "),
+    notice: [
+      page.notice,
+      `Archive results are ${oldestFirst ? "oldest-first" : "newest-first"}; sort="${sort}" was ignored.`,
+    ]
+      .filter(Boolean)
+      .join(" "),
   }
 }
 
@@ -95,12 +103,15 @@ export class RedditClient {
   private readonly baseUrl: string
   private readonly authMode: RedditAuthMode
   private readonly hasCredentials: boolean
+  private readonly providedAccessToken?: string
   private readonly safeMode: SafeModeConfig
   private readonly botDisclosure: BotDisclosureConfig
   private readonly cache?: ResponseCache
   private readonly retry: RetryConfig
   private readonly rssClient: RssClient
   private readonly arctic: ArcticShiftClient
+  private readonly localArchive?: LocalArchive
+  readonly localSearch: boolean
   // No OAuth credentials: reads go to RSS (ranked listings) and the Arctic Shift archive.
   readonly keyless: boolean
 
@@ -123,8 +134,15 @@ export class RedditClient {
     this.username = config.username
     this.password = config.password
     this.authMode = config.authMode ?? "auto"
-    this.hasCredentials = Boolean(this.clientId && this.clientSecret)
+    const suppliedToken = config.accessToken?.trim()
+    this.providedAccessToken = suppliedToken === "" ? undefined : suppliedToken
+    this.hasCredentials = Boolean(this.clientId && this.clientSecret) || this.providedAccessToken !== undefined
     this.baseUrl = this.determineBaseUrl()
+    if (this.providedAccessToken && this.authMode !== "anonymous") {
+      this.accessToken = this.providedAccessToken
+      this.tokenExpiry = Number.POSITIVE_INFINITY
+      this.authenticated = true
+    }
 
     this.safeMode = config.safeMode ?? {
       enabled: false,
@@ -140,8 +158,17 @@ export class RedditClient {
 
     this.retry = config.retry ?? { maxRetries: 3, baseDelayMs: 1000, maxDelayMs: 60000 }
     this.keyless = this.authMode === "anonymous" || (this.authMode === "auto" && !this.hasCredentials)
+    if (config.localArchiveDb !== undefined && !this.keyless)
+      throw new ValidationError("Local post search requires keyless/anonymous mode, not authenticated OAuth.")
+    this.localSearch = config.localArchiveDb !== undefined
+    this.localArchive =
+      config.localArchiveDb !== undefined ? new LocalArchive(config.localArchiveDb, { readOnly: true }) : undefined
     this.rssClient = new RssClient(this.userAgent)
     this.arctic = new ArcticShiftClient(this.userAgent, this.cache)
+  }
+
+  closeLocalArchive(): void {
+    this.localArchive?.close()
   }
 
   private determineBaseUrl(): string {
@@ -191,7 +218,7 @@ export class RedditClient {
 
       // 401 once-off re-auth, then retry the request (which itself honors 429 backoff).
       const response =
-        first.status === 401 && this.authenticated
+        first.status === 401 && this.authenticated && this.providedAccessToken === undefined
           ? await this.fetchWithRetry(url, options, { ...headers, Authorization: await this.reauthorize() }, path, 0)
           : first
 
@@ -454,6 +481,8 @@ export class RedditClient {
       readonly limit?: number
       readonly after?: string
       readonly timeFilter?: string
+      readonly archiveMode?: ArchiveSearchMode
+      readonly scanPages?: number
     },
   ): Promise<Either<RedditError, Page<RedditPost>>> {
     if (type === "sr") return this.arctic.searchSubreddits(query, options.limit)
@@ -720,6 +749,10 @@ export class RedditClient {
   }
 
   async getPost(postId: string, subreddit?: string): Promise<Either<RedditError, RedditPost>> {
+    if (this.localArchive)
+      return Try(() => this.localArchive!.getPost(postId, subreddit)).toEither((error) =>
+        classifyRedditError(error, "Local post read failed"),
+      )
     if (this.keyless) return this.arctic.getPost(postId)
     const context = `Failed to get post with ID ${postId}`
 
@@ -1062,11 +1095,26 @@ export class RedditClient {
       readonly type?: string
       readonly after?: string
       readonly before?: string
+      readonly archiveMode?: ArchiveSearchMode
+      readonly scanPages?: number
     } = {},
   ): Promise<Either<RedditError, Page<RedditPost>>> {
     const { subreddit, sort = "relevance", timeFilter = "all", limit = 25, type = "link", after, before } = options
+    if (this.localArchive && type === "link")
+      return Try(() => this.localArchive!.search(query, { subreddit, timeFilter, limit, after })).toEither((error) =>
+        classifyRedditError(error, "Local search failed"),
+      )
+    if ((!this.keyless || type !== "link") && (options.archiveMode === "scan" || (options.scanPages ?? 1) !== 1))
+      return Left(new ValidationError("Archive scan options apply only to keyless post searches (type=link)."))
     if (this.keyless) {
-      const page = await this.keylessSearch(query, type, { subreddit, limit, after, timeFilter })
+      const page = await this.keylessSearch(query, type, {
+        subreddit,
+        limit,
+        after,
+        timeFilter,
+        archiveMode: options.archiveMode,
+        scanPages: options.scanPages,
+      })
       // "relevance" is the tool's default, so it isn't flagged; the tool header names the archive order instead.
       return type === "sr" || sort === "relevance" ? page : page.map((p) => withIgnoredSortNotice(p, sort))
     }
@@ -1089,7 +1137,16 @@ export class RedditClient {
       )
       const response = (await this.makeRequest(`${endpoint}?${params}`)).orThrow((e) => e)
       if (!response.ok) {
-        throw new HttpError(response.status, `Failed to search Reddit: HTTP ${response.status}`)
+        throw new HttpError(
+          response.status,
+          `Failed to search Reddit: HTTP ${response.status}${
+            response.status === 401 && this.providedAccessToken
+              ? ". REDDIT_ACCESS_TOKEN expired or was rejected; replace it with a valid Reddit OAuth token."
+              : response.status === 403
+                ? ". Reddit denied access; check the OAuth application's approval and read scope."
+                : ""
+          }`,
+        )
       }
 
       const json = (await response.json()) as RedditApiListingResponse<Record<string, unknown>>
@@ -1100,7 +1157,7 @@ export class RedditClient {
         if (child.kind === "t2") return [parseUserSearchData(child.data as RedditApiUserResponse["data"])]
         return []
       })
-      return { items, ...listingCursor(json.data) }
+      return { items, ...listingCursor(json.data), source: "api" }
     })
 
     return attempt.toEither((error) => classifyRedditError(error, context))

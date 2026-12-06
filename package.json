@@ -2,7 +2,7 @@
   "name": "@ximeeek/reddit-hacking-mcp",
   "version": "0.2.0",
   "private": true,
-  "description": "Specialized Reddit MCP for hacking, reverse engineering, kernel drivers and game anti-cheat research with curated communities and explicit archive coverage.",
+  "description": "Reddit MCP for web security and bug-bounty research, with curated API/auth/browser/HTTP routes, explicit evidence coverage, and existing reversing/kernel/game research.",
   "type": "module",
   "main": "dist/index.js",
   "module": "./dist/index.js",
@@ -15,7 +15,8 @@
     }
   },
   "bin": {
-    "reddit-hacking-mcp": "dist/bin.js"
+    "reddit-hacking-mcp": "dist/bin.js",
+    "reddit-local-archive": "dist/archive.js"
   },
   "files": [
     "dist/",
@@ -44,8 +45,13 @@
     "serve": "pnpm build && node dist/index.js",
     "serve:dev": "tsx watch src/index.ts",
     "build:mcpb": "./scripts/build-mcpb.sh",
-    "test:mcp": "node scripts/mcp-smoke.mjs",
-    "test:live": "node scripts/mcp-smoke.mjs --live"
+    "test:mcp": "node scripts/mcp-smoke.mjs && node scripts/mcp-search-smoke.mjs && node scripts/mcp-local-search-smoke.mjs && node scripts/mcp-live-search-smoke.mjs",
+    "test:live": "node scripts/mcp-smoke.mjs --live",
+    "archive:sync": "node dist/archive.js sync",
+    "archive:fetch": "node dist/archive.js fetch",
+    "archive:import": "node dist/archive.js import",
+    "archive:search": "node dist/archive.js search",
+    "archive:status": "node dist/archive.js status"
   },
   "prettier": "ts-builds/prettier",
   "keywords": [
@@ -53,6 +59,9 @@
     "reddit",
     "hacking",
     "security-research",
+    "bug-bounty",
+    "web-security",
+    "api-security",
     "reverse-engineering",
     "kernel",
     "drivers",

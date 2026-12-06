@@ -37,7 +37,7 @@ describe("curated source selection", () => {
   })
   it("does not recommend an unverified community merely for its name", () => {
     expect(COMMUNITIES.some((item) => item.name === "WindowsKernel")).toBe(false)
-    expect(COMMUNITIES.every((item) => item.evidenceSource === "arctic_shift_archive")).toBe(true)
+    expect(COMMUNITIES.every((item) => item.examples.length > 0 && item.checkedAt.length > 0)).toBe(true)
   })
 })
 
@@ -185,5 +185,121 @@ describe("bounded research search", () => {
       service.search("driver", { subreddits: ["lowlevel"] }),
     ])
     expect(peak).toBe(1)
+  })
+})
+
+describe("live Reddit research", () => {
+  it("routes live API research, expands BOLA and exposes unread original links", async () => {
+    const reader = {
+      source: "reddit_api" as const,
+      listSubredditPosts: vi.fn(),
+      searchLivePosts: vi.fn().mockImplementation(async (_query: string, subreddit: string) =>
+        Right(
+          page([
+            {
+              ...post(`p${subreddit.toLowerCase()}`, "Broken object level authorization", subreddit),
+              isSelf: false,
+              url: "https://example.org/original-disclosure",
+            },
+          ]),
+        ),
+      ),
+    }
+    const result = await new ResearchService(reader, () => NOW).search("BOLA", { strict: true })
+    expect(result.topic).toBe("api_security")
+    expect(result.selection.selectedCommunities).toContain("bugbounty")
+    expect(result.selection.selectedCommunities).toContain("websecurityresearch")
+    expect(result.selection.selectedCommunities).not.toContain("graphql")
+    expect(reader.listSubredditPosts).not.toHaveBeenCalled()
+    expect(reader.searchLivePosts.mock.calls[0]![0]).toContain('"broken object level authorization"')
+    expect(result.results.length).toBeGreaterThan(0)
+    expect(result.results[0]!.linkedResourceUrl).toBe("https://example.org/original-disclosure")
+    expect(result.results[0]!.postKind).toBe("link_post")
+    expect(result.evidenceScope.linkedResourcesRead).toBe(false)
+    expect(result.evidenceScope.commentsSearched).toBe(false)
+  })
+
+  it("does not expose executable link schemes as linked resources", async () => {
+    const reader = {
+      listSubredditPosts: vi.fn().mockResolvedValue(
+        Right(
+          page([
+            { ...post("bad", "IDOR", "bugbounty"), isSelf: false, url: "javascript:alert(1)" },
+            {
+              ...post("self", "IDOR", "bugbounty"),
+              isSelf: true,
+              url: "https://www.reddit.com/r/bugbounty/comments/self/",
+            },
+          ]),
+        ),
+      ),
+    }
+    const result = await new ResearchService(reader, () => NOW).search("IDOR", { subreddits: ["bugbounty"] })
+    expect(result.results).toHaveLength(2)
+    expect(result.results.every((item) => item.linkedResourceUrl === null)).toBe(true)
+  })
+
+  it("uses live search, expands EAC aliases and retains older Reddit matches", async () => {
+    const reader = {
+      source: "reddit_api" as const,
+      listSubredditPosts: vi.fn(),
+      searchLivePosts: vi
+        .fn()
+        .mockResolvedValue(Right(page([post("abc1", "EAC HWID report", "ReverseEngineering", 1433949174)]))),
+    }
+    const result = await new ResearchService(reader, () => NOW).search("EasyAntiCheat HWID", {
+      subreddits: ["ReverseEngineering"],
+      strict: true,
+    })
+    expect(reader.listSubredditPosts).not.toHaveBeenCalled()
+    expect(reader.searchLivePosts).toHaveBeenCalledTimes(1)
+    const query = reader.searchLivePosts.mock.calls[0]![0] as string
+    expect(query).toContain('"EasyAntiCheat"')
+    expect(query).toContain('"eac"')
+    expect(query).toContain(" AND ")
+    expect(result.results).toHaveLength(1)
+    expect(result.results[0]!.source).toBe("reddit_api")
+    expect(result.method).toBe("live_reddit_search")
+    expect(result.coverage.requestedSince).toBeNull()
+    expect(result.coverage.exhaustiveRedditSearch).toBe(false)
+  })
+
+  it("accepts Reddit fullnames and rejects archive cursors in live mode", async () => {
+    const reader = {
+      source: "reddit_api" as const,
+      listSubredditPosts: vi.fn(),
+      searchLivePosts: vi.fn().mockResolvedValue(Right(page([post("abc1", "HWID report")], "t3_abc1"))),
+    }
+    const service = new ResearchService(reader, () => NOW)
+    const result = await service.search("HWID", { subreddits: ["ReverseEngineering"], pagesPerCommunity: 1 })
+    expect(result.nextBeforeByCommunity).toEqual({ reverseengineering: "t3_abc1" })
+    await service.search("HWID", {
+      subreddits: ["ReverseEngineering"],
+      beforeByCommunity: result.nextBeforeByCommunity as Record<string, string>,
+    })
+    expect(reader.searchLivePosts.mock.calls[1]![3]).toBe("t3_abc1")
+    await expect(
+      service.search("HWID", {
+        subreddits: ["ReverseEngineering"],
+        beforeByCommunity: { reverseengineering: "1796462000" },
+      }),
+    ).rejects.toThrow("Reddit post fullnames")
+    expect(reader.listSubredditPosts).not.toHaveBeenCalled()
+  })
+
+  it("keeps live access failures explicit without using an archive reader", async () => {
+    const reader = {
+      source: "reddit_api" as const,
+      listSubredditPosts: vi.fn(),
+      searchLivePosts: vi.fn().mockResolvedValue(Left(new HttpError(403, "Reddit denied access"))),
+    }
+    const result = await new ResearchService(reader, () => NOW).search("HWID", {
+      subreddits: ["ReverseEngineering"],
+    })
+    expect(result.results).toEqual([])
+    expect(result.coverage.errors).toBe(1)
+    expect(result.coverage.communities[0]!.error).toContain("Reddit denied access")
+    expect(result.method).toBe("live_reddit_search")
+    expect(reader.listSubredditPosts).not.toHaveBeenCalled()
   })
 })

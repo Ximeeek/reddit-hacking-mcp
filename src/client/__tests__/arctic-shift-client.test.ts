@@ -169,7 +169,7 @@ describe("ArcticShiftClient", () => {
         const timed = new ArcticShiftClient("test-agent/1.0", undefined, { fallbackMs: 3_000, maxWaitMs: 10_000 })
         mockFetch
           .mockResolvedValueOnce(
-            jsonResponse('{"data":null,"error":"Timeout. Maybe slow down a bit"}', 422, { "x-ratelimit-reset": "5" }),
+            jsonResponse('{"data":null,"error":"Rate limited"}', 429, { "x-ratelimit-reset": "5" }),
           )
           .mockResolvedValueOnce(jsonResponse(fixture("posts-search")))
 
@@ -179,6 +179,25 @@ describe("ArcticShiftClient", () => {
         await vi.advanceTimersByTimeAsync(1)
         expect(mockFetch).toHaveBeenCalledTimes(2)
         expect((await pending).isRight()).toBe(true)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("retries a keyword timeout after three seconds rather than the minute reset", async () => {
+      vi.useFakeTimers()
+      try {
+        const timed = new ArcticShiftClient("test-agent/1.0", undefined, { fallbackMs: 3_000, maxWaitMs: 10_000 })
+        mockFetch
+          .mockResolvedValueOnce(jsonResponse('{"data":null,"error":"Timeout"}', 422, { "x-ratelimit-reset": "52" }))
+          .mockResolvedValueOnce(jsonResponse(fixture("posts-search")))
+        const pending = timed.searchPosts("duckdb", { subreddit: "programming" })
+        await vi.advanceTimersByTimeAsync(2_999)
+        expect(mockFetch).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(mockFetch).toHaveBeenCalledTimes(2)
+        expect((await pending).orThrow().searchCoverage?.method).toBe("archive_fulltext")
+        expect(mockFetch.mock.calls[0]![0]).toBe(mockFetch.mock.calls[1]![0])
       } finally {
         vi.useRealTimers()
       }
@@ -561,12 +580,13 @@ describe("bounded archive timeout recovery", () => {
   it("falls back once to a bounded listing and reports the actual search scope", async () => {
     mockFetch
       .mockResolvedValueOnce(jsonResponse('{"data":null,"error":"Timeout. Maybe slow down a bit"}', 422))
+      .mockResolvedValueOnce(jsonResponse('{"data":null,"error":"Timeout. Maybe slow down a bit"}', 422))
       .mockResolvedValueOnce(jsonResponse(fixture("posts-search")))
     const arctic = new ArcticShiftClient("test-agent/1.0", undefined, NO_WAIT)
     const page = (await arctic.searchPosts("lookup tables", { subreddit: "programming", limit: 3 })).orThrow()
-    expect(mockFetch).toHaveBeenCalledTimes(2)
-    expect(calledUrl(mockFetch, 1).searchParams.has("query")).toBe(false)
-    expect(calledUrl(mockFetch, 1).searchParams.get("limit")).toBe("100")
+    expect(mockFetch).toHaveBeenCalledTimes(3)
+    expect(calledUrl(mockFetch, 2).searchParams.has("query")).toBe(false)
+    expect(calledUrl(mockFetch, 2).searchParams.get("limit")).toBe("100")
     expect(page.items.map((post) => post.id)).toContain("1xh15vv")
     expect(page.searchCoverage).toMatchObject({ method: "bounded_archive_scan", scannedPosts: 3, complete: false })
     expect(page.notice).toContain("not an exhaustive search")
@@ -593,6 +613,7 @@ describe("bounded archive timeout recovery", () => {
 
   it("keeps scope information even when the fallback sample contains no matches", async () => {
     mockFetch
+      .mockResolvedValueOnce(jsonResponse('{"data":null,"error":"Timeout"}', 422))
       .mockResolvedValueOnce(jsonResponse('{"data":null,"error":"Timeout"}', 422))
       .mockResolvedValueOnce(jsonResponse(fixture("posts-search")))
     const page = (

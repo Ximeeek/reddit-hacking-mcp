@@ -2,6 +2,7 @@ import type { createServer } from "somamcp/node"
 import { z } from "zod"
 
 import { ArcticShiftClient } from "../client/arctic-shift-client"
+import type { RedditClient } from "../client/reddit-client"
 import { ResponseCache } from "../client/response-cache"
 import {
   CATALOGUE_AUDITED_AT,
@@ -15,18 +16,32 @@ import {
   TOPICS,
 } from "./catalog"
 import { ResearchService } from "./service"
+import { getWebResearchPlan, WEB_AUDITED_AT } from "./web"
 
-export function registerResearchTools(server: ReturnType<typeof createServer>, version: string): void {
+export function registerResearchTools(
+  server: ReturnType<typeof createServer>,
+  version: string,
+  getClient?: () => RedditClient,
+): void {
   const service = new ResearchService(
     new ArcticShiftClient(
       `node:reddit-hacking-mcp:${version} (independent security research reader)`,
       new ResponseCache({ maxBytes: 12 * 1024 * 1024 }),
     ),
   )
+  const liveService = getClient
+    ? new ResearchService({
+        source: "reddit_api",
+        listSubredditPosts: (subreddit, limit, cursor) =>
+          getClient().browseSubreddit(subreddit, "new", "all", limit, cursor),
+        searchLivePosts: (query, subreddit, limit, cursor) =>
+          getClient().searchReddit(query, { subreddit, sort: "new", timeFilter: "all", limit, after: cursor }),
+      })
+    : undefined
   server.addTool({
     name: "research_catalog",
     description:
-      "Get the shared hacking/security research catalogue: kernel drivers, game anti-cheat, reversing, exploit development, malware, web security, red-team, hardware and learning communities. Returns dated evidence, limits and small default routes. Offline archive observations are not live status. Reference-only sources require include_historical.",
+      "Get the curated security catalogue, including web bug bounty, API authorization, OAuth/sessions, browser, HTTP/cache, recon, business logic and reporting routes. Also retains reversing/kernel/game research. Returns per-source evidence dates, web roles, limits and bounded defaults. Public-page/archive observations do not verify OAuth availability. References require include_historical.",
     annotations: { readOnlyHint: true, openWorldHint: false },
     parameters: z.object({ topic: z.enum(TOPICS).optional(), include_historical: z.boolean().default(false) }),
     execute: (args) =>
@@ -34,8 +49,10 @@ export function registerResearchTools(server: ReturnType<typeof createServer>, v
         JSON.stringify({
           curatedAt: CATALOGUE_AUDITED_AT,
           scope: "shared_built_in_catalogue",
-          source: "dated_archive_audit",
+          source: "dated_archive_and_public_page_audits",
           liveStatusChecked: false,
+          publicWebAuditAt: WEB_AUDITED_AT,
+          oauthAvailabilityChecked: false,
           topics: TOPICS,
           defaultRoutes: args.topic ? { [args.topic]: DEFAULT_ROUTES[args.topic] } : DEFAULT_ROUTES,
           maxSearchCommunities: MAX_SEARCH_COMMUNITIES,
@@ -44,19 +61,20 @@ export function registerResearchTools(server: ReturnType<typeof createServer>, v
             : COMMUNITIES.filter((item) => args.include_historical || item.tier !== "historical"),
           excluded: EXCLUDED_COMMUNITIES,
           notice:
-            "Shared by all installations, not personal subscriptions. Chosen for observed technical relevance, not certified as the best or as working bypasses. A catalogue topic can contain more communities than one bounded search; use defaultRoutes or explicitly select up to six. Archive status may lag Reddit.",
+            "Shared catalogue with per-entry provenance. Web roles distinguish core research, supporting Q&A, technology context and opt-in references. Priorities are editorial, not measured confidence scores. Public pages may be cached and Restricted describes posting permissions, not necessarily reading. Catalogue membership does not guarantee API access. Use defaultRoutes or explicitly select up to six communities.",
         }),
       ),
   })
   server.addTool({
     name: "research_guide",
     description:
-      "Route a research question to a small curated set of communities and return the evidence-first workflow. Works offline. Use before research_search instead of guessing dozens of subreddit names.",
+      "Route a question to bounded curated communities. For web/bug bounty, returns focused query variants, conditional technology sources, primary documentation and an evidence/report checklist. Works offline; no searches are executed. Use before research_search.",
     annotations: { readOnlyHint: true, openWorldHint: false },
     parameters: z.object({ query: z.string().trim().min(1).max(300) }),
     execute: (args) => {
       const topic = inferTopic(args.query)
       const selected = selectSearchCommunities(topic).map((item) => item.name)
+      const webResearch = getWebResearchPlan(args.query, topic)
       return Promise.resolve(
         JSON.stringify({
           topic,
@@ -71,15 +89,16 @@ export function registerResearchTools(server: ReturnType<typeof createServer>, v
             tool: "research_search",
             arguments: { query: args.query, topic, pages_per_community: 2, limit: 10 },
           },
+          ...(webResearch ? { webResearch } : {}),
           workflow: [
             "Read matchedGroups, missingGroups, dates and coverage before drawing conclusions.",
             "Use get_reddit_post and get_post_comments with returned subreddit and post IDs to verify a candidate.",
             "Follow primary article or documentation links when needed; Reddit discussion is evidence, not validation.",
             "Continue only named communities using next_before_by_community and the same query.",
-            "A date or vote count never proves compatibility with a particular kernel, game or anti-cheat build.",
+            "A date, vote count or keyword score never proves target applicability, vulnerability, severity or compatibility with a particular build.",
           ],
           limits:
-            "Default research is a bounded archive scan, not global Reddit search. At most six prioritized communities are selected. Reference-only sources are opt-in; additional communities can be searched in separate bounded calls. A generic bypass query does not imply anti-cheat.",
+            "Research uses live Reddit search when OAuth access is configured, otherwise a bounded archive scan. At most six prioritized communities are selected. Reference-only sources are opt-in; additional communities can be searched in separate bounded calls. Neither backend guarantees exhaustive Reddit coverage. A generic bypass query does not imply anti-cheat.",
         }),
       )
     },
@@ -87,7 +106,7 @@ export function registerResearchTools(server: ReturnType<typeof createServer>, v
   server.addTool({
     name: "research_search",
     description:
-      "Search prioritized hacking/security communities by ranking bounded archived pages. Supports kernel/driver, game anti-cheat, reversing, exploit, malware, web, red-team and hardware topics. Reports selected/additional sources, scanned pages, dates, partial matches, errors and cursors. At most six communities, default 200 posts each; not exhaustive Reddit coverage.",
+      "Search curated web/bug-bounty or other security communities using short plain terms. OAuth uses LIVE Reddit search; otherwise bounded Arctic Shift pages. Returns source, coverage, dates, partial groups, linked-resource URLs (unread), errors and cursors. Matches titles/selftext, not linked articles/comments. At most six communities and 200 returned posts each by default. No live-to-archive fallback; never exhaustive.",
     annotations: { readOnlyHint: true, openWorldHint: true },
     parameters: z.object({
       query: z.string().trim().min(1).max(300),
@@ -102,10 +121,14 @@ export function registerResearchTools(server: ReturnType<typeof createServer>, v
         .describe(
           "Require all query groups; otherwise partial matches are labeled and must cover at least two groups.",
         ),
-      next_before_by_community: z.record(z.string(), z.string().regex(/^\d{9,10}$/)).optional(),
+      next_before_by_community: z
+        .record(z.string(), z.string().regex(/^(?:\d{9,10}|t3_[a-z0-9]+)$/iu))
+        .optional()
+        .describe("Copy returned cursors unchanged: Reddit t3_ fullnames in live mode, timestamps in archive mode."),
     }),
     execute: async (args) => {
-      const result = await service.search(args.query, {
+      const selectedService = liveService && getClient && !getClient().keyless ? liveService : service
+      const result = await selectedService.search(args.query, {
         ...(args.topic ? { topic: args.topic } : {}),
         ...(args.subreddits ? { subreddits: args.subreddits } : {}),
         pagesPerCommunity: args.pages_per_community,

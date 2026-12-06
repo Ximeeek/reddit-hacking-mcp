@@ -1,8 +1,12 @@
 node_modules
 /build
 /dist
+# Local credentials, including Reddit OAuth tokens and application secrets.
 .env
 .env.*
+.secrets/
+reddit-oauth*.json
+reddit-oauth*.token
 .pnpm-store/
 .ts-builds/
 .vitest/
