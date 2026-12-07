@@ -22,6 +22,10 @@ under its MIT license. Original Git history and copyright are retained.
 This project is not affiliated with Reddit or the upstream maintainer.
 See [upstream provenance](docs/UPSTREAM.md).
 
+The [7 December deep audit repairs](docs/deep-audit-remediation-2026-12-07.md)
+cover source binding, supported archive dates, end-to-end cancellation, bounded
+archive/research work and malformed/deep comment handling.
+
 ## What works
 
 The server exposes **20 tools by default**: 17 inherited read tools and three

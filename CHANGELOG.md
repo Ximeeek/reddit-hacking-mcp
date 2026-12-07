@@ -1,5 +1,18 @@
 # Independent derivative changes
 
+## Unreleased - 2026-12-07
+
+- Repair deep audit D01/D02/D03/D05/D07/D10/D12: supported epoch dates,
+  requested source binding, MCP cancellation and explicit unknown metrics.
+- Bound Arctic responses/admission/retries and serialized research work with
+  shared absolute deadlines; preserve status policy for malformed error bodies.
+- Add isolated HTTP cancellation sessions, safe excerpt boundaries and bounded
+  iterative comment traversal with explicit omission/recovery coverage.
+- Preserve missing metrics through local imports and expose unresolved collapsed
+  thread markers without false completion claims.
+- Isolate each stdio execution so typed wire IDs can coexist and cancelled or
+  expired work cannot inherit or retire a newer request using the same ID.
+
 ## Unreleased - 2026-12-06
 
 - Repair audit F01-F06/F10/F13-F15: token validation/refresh, exact source/context
