@@ -1,4 +1,4 @@
-/* eslint-disable functype/prefer-either, functype/prefer-option, functype/no-let, functype/no-imperative-loops, functype/no-array-mutation --
+/* eslint-disable functype/prefer-either, functype/prefer-option, functype/prefer-list, functype/no-let, functype/no-imperative-loops, functype/no-array-mutation --
  * RSS parsing and bounded fetch/stream/cache management are imperative host boundaries.
  * Throws are captured by fetchSubredditPosts' Try and converted to typed Either errors.
  * Mutable counters, reader handles and chunk buffers avoid copying unbounded intermediate data.
@@ -10,6 +10,7 @@ import { Option, Try } from "functype"
 
 import type { Page, RedditPost } from "../types"
 import { normalizeSubreddit } from "../utils/reddit-identifiers"
+import { currentRequestContext } from "../utils/request-context"
 import type { RedditError } from "./errors"
 import { ApiError, classifyRedditError, HttpError, ValidationError } from "./errors"
 
@@ -147,9 +148,9 @@ export function atomEntryToRedditPost(value: unknown): RedditPost {
     subreddit,
     selftext: extractSelfText(contentHtml),
     url: externalUrl.getOrElse(() => permalink.href),
-    score: 0,
-    upvoteRatio: 0,
-    numComments: 0,
+    score: null,
+    upvoteRatio: null,
+    numComments: null,
     createdUtc: Math.floor(createdUtc),
     over18: false,
     edited: false,
@@ -224,6 +225,9 @@ export class RssClient {
   }
 
   private async fetchXml(url: string, signal?: AbortSignal): Promise<string> {
+    const context = currentRequestContext()
+    const deadline = Math.min(Date.now() + this.options.timeoutMs, context?.deadline ?? Infinity)
+    if (deadline <= Date.now()) throw new ApiError("RSS request deadline exceeded.")
     if (signal?.aborted) throw new ApiError("RSS request cancelled.")
     if (this.pending >= this.options.maxPending)
       throw new HttpError(503, "CLIENT_BUSY: RSS pending request limit reached; retry after current reads finish.")
@@ -244,7 +248,7 @@ export class RssClient {
     signal?.addEventListener("abort", cancelled, { once: true })
     const timer = setTimeout(
       () => abort(`RSS request deadline exceeded (${this.options.timeoutMs} ms).`),
-      this.options.timeoutMs,
+      Math.max(0, deadline - Date.now()),
     )
     try {
       return await Promise.race([
@@ -255,7 +259,10 @@ export class RssClient {
             signal: controller.signal,
             redirect: "error",
           })
-          if (controller.signal.aborted) throw controller.signal.reason
+          if (controller.signal.aborted) {
+            void response.body?.cancel(controller.signal.reason).catch(() => {})
+            throw controller.signal.reason
+          }
           if (!response.ok) {
             void response.body?.cancel().catch(() => {})
             if (response.status === 429)
@@ -296,6 +303,7 @@ export class RssClient {
           } finally {
             reader.releaseLock()
           }
+          controller.signal.throwIfAborted()
           return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, length))
         })(),
       ])
@@ -314,6 +322,9 @@ export class RssClient {
     after?: string,
     signal?: AbortSignal,
   ): Promise<Either<RedditError, Page<RedditPost>>> {
+    const context = currentRequestContext()
+    const signals = [signal, context?.signal].filter((value): value is AbortSignal => value !== undefined)
+    signal = signals.length ? AbortSignal.any(signals) : undefined
     const attempt = await Try.async(async (): Promise<Page<RedditPost>> => {
       const sub = normalizeSubreddit(subreddit)
       if (!["hot", "new", "rising", "top", "controversial"].includes(sort))
@@ -357,6 +368,7 @@ export class RssClient {
           ? "The bounded RSS feed reached the requested item count. Continuation is available but may be empty; source exhaustion is unknown."
           : "This is a bounded RSS feed snapshot; an empty or short feed does not establish absence or exhaustion across Reddit.",
       }
+      signal?.throwIfAborted()
       this.cachePage(url, page)
       return page
     })

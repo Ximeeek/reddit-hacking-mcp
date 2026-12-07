@@ -1,7 +1,8 @@
-/* eslint-disable functype/prefer-either, functype/prefer-option, functype/no-let, functype/no-imperative-loops, functype/no-array-mutation --
+/* eslint-disable functype/prefer-either, functype/prefer-option, functype/prefer-list, functype/no-let, functype/no-imperative-loops, functype/no-array-mutation --
  * Imperative fetch/stream boundary: pending counters, cancellation listeners and bounded chunks
  * retain constant admission state and avoid repeated copying. Callers capture failures in Try.
  */
+import { currentRequestContext } from "../utils/request-context"
 import { ApiError } from "./errors"
 
 export type OAuthRequestPolicy = {
@@ -33,14 +34,21 @@ export class OAuthRequestBudget {
   async run<T>(
     operation: (signal: AbortSignal, deadline: number) => Promise<T>,
     externalSignal?: AbortSignal,
+    absoluteDeadline?: number,
   ): Promise<T> {
+    const context = currentRequestContext()
+    const signals = [externalSignal, context?.signal].filter((value): value is AbortSignal => value !== undefined)
+    externalSignal = signals.length ? AbortSignal.any(signals) : undefined
+    const deadline = Math.min(Date.now() + this.timeoutMs, absoluteDeadline ?? Infinity, context?.deadline ?? Infinity)
+    if (externalSignal?.aborted) throw externalSignal.reason
+    if (deadline <= Date.now()) throw new ApiError("REQUEST_TIMEOUT: OAuth request deadline exceeded.")
     if (this.pending >= this.maxPending)
       throw new ApiError("CLIENT_BUSY: OAuth pending request limit reached; retry after existing requests finish.")
     this.pending++
     const controller = new AbortController()
     const timeout = setTimeout(
       () => controller.abort(new ApiError("REQUEST_TIMEOUT: OAuth request deadline exceeded.")),
-      this.timeoutMs,
+      Math.max(0, deadline - Date.now()),
     )
     const cancel = () =>
       controller.abort(externalSignal?.reason ?? new ApiError("REQUEST_CANCELLED: OAuth request cancelled."))
@@ -53,7 +61,8 @@ export class OAuthRequestBudget {
       if (controller.signal.aborted) rejectAbort()
     })
     try {
-      return await Promise.race([operation(controller.signal, Date.now() + this.timeoutMs), aborted])
+      controller.signal.throwIfAborted()
+      return await Promise.race([operation(controller.signal, deadline), aborted])
     } finally {
       clearTimeout(timeout)
       externalSignal?.removeEventListener("abort", cancel)
@@ -65,7 +74,10 @@ export class OAuthRequestBudget {
   async fetch(url: string, options: RequestInit, signal: AbortSignal): Promise<Response> {
     signal.throwIfAborted()
     const response = await fetch(url, { ...options, signal, redirect: "error" })
-    signal.throwIfAborted()
+    if (signal.aborted) {
+      void response.body?.cancel(signal.reason).catch(() => undefined)
+      throw signal.reason
+    }
     // Production fetch returns a Response. Lightweight legacy test doubles are left readable.
     if (!(response instanceof Response)) return response
     const declared = Number(response.headers.get("content-length"))
@@ -82,7 +94,8 @@ export class OAuthRequestBudget {
     }
     signal.addEventListener("abort", onAbort, { once: true })
     try {
-      while (!signal.aborted) {
+      for (;;) {
+        signal.throwIfAborted()
         const chunk = await reader.read()
         signal.throwIfAborted()
         if (chunk.done) break

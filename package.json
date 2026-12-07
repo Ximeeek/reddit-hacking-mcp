@@ -85,6 +85,7 @@
   },
   "homepage": "https://github.com/Ximeeek/reddit-hacking-mcp#readme",
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "dotenv": "^18.0.10",
     "entities": "^9.0.0",
     "fast-xml-parser": "^5.12.1",
@@ -93,7 +94,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "^26.6.10",
     "ajv-cli": "^5.0.0",
     "cross-env": "^10.1.0",

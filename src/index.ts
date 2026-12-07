@@ -22,6 +22,7 @@ import type {
   UserContent,
 } from "./types"
 import { archiveSearchResult } from "./utils/archive-search-result"
+import { createCancellationBackend } from "./utils/cancellation-backend"
 import { hasUserCredentials, readEnv } from "./utils/env"
 import {
   formatCommentInfo,
@@ -139,13 +140,23 @@ function archiveDisclaimer(client: { readonly keyless: boolean }): string {
 }
 
 // Score and comment lines for a listed post. RSS has no stats and archive stats lag, so both omit them.
-function postStatsLines(score: number, upvoteRatio: number, comments: number, source?: string): readonly string[] {
+function metric(value: RedditPost["score"]): string {
+  return value === null ? "unknown" : value.toLocaleString()
+}
+
+function ratio(value: RedditPost["upvoteRatio"]): string {
+  return value === null ? "unknown" : `${(value * 100).toFixed(1)}%`
+}
+
+function postStatsLines(
+  score: RedditPost["score"],
+  upvoteRatio: RedditPost["upvoteRatio"],
+  comments: RedditPost["numComments"],
+  source?: string,
+): readonly string[] {
   return source === "rss" || source === "arctic" || source === "local_archive"
     ? []
-    : [
-        `- Score: ${score.toLocaleString()} (${(upvoteRatio * 100).toFixed(1)}% upvoted)`,
-        `- Comments: ${comments.toLocaleString()}`,
-      ]
+    : [`- Score: ${metric(score)} (${ratio(upvoteRatio)} upvoted)`, `- Comments: ${metric(comments)}`]
 }
 
 function formatPostSummary(post: FormattedPostInfo, index: number, source?: string): string {
@@ -205,7 +216,7 @@ function formatUserContent(heading: string, content: UserContent): string {
       : `## Posts (${content.posts.length})\n${content.posts
           .map(
             (post, index) =>
-              `${index + 1}. ${post.title} — r/${post.subreddit}, score ${post.score.toLocaleString()} — https://reddit.com${post.permalink}`,
+              `${index + 1}. ${post.title} — r/${post.subreddit}, score ${metric(post.score)} — https://reddit.com${post.permalink}`,
           )
           .join("\n")}\n\n`
 
@@ -432,6 +443,7 @@ const transportType = readEnv("TRANSPORT_TYPE").getOrElse(() => "stdio")
 const useHttp = transportType === "httpStream" || transportType === "http"
 
 const server = createServer({
+  backend: createCancellationBackend,
   name: "reddit-hacking-mcp",
   version: VERSION,
   instructions: `Specialized Reddit security research MCP for web hacking and bug bounty, API authorization, OAuth/sessions, browser security, HTTP/cache, recon, business logic and reporting; also retains reverse engineering, kernel, game anti-cheat and exploit-development research. Independent derivative, derived from jordanburke/reddit-mcp-server.
@@ -799,7 +811,7 @@ In r/${comment.subreddit} on "${comment.submissionTitle}"
 
 > ${formatted.content}
 
-${page.source === "arctic" ? "" : `- Score: ${comment.score.toLocaleString()}\n`}- Posted: ${new Date(comment.createdUtc * 1000).toLocaleString()}
+${page.source === "arctic" ? "" : `- Score: ${metric(comment.score)}\n`}- Posted: ${new Date(comment.createdUtc * 1000).toLocaleString()}
 - Link: ${formatted.link}`
           })
           .join("\n\n")
@@ -853,9 +865,9 @@ ${formattedPost.content}
 ${
   client.keyless
     ? "- Not shown: the archive's scores and comment counts lag, and are often 0 or 1 on recent posts."
-    : `- Score: ${formattedPost.stats.score.toLocaleString()}
-- Upvote Ratio: ${(formattedPost.stats.upvoteRatio * 100).toFixed(1)}%
-- Comments: ${formattedPost.stats.comments.toLocaleString()}`
+    : `- Score: ${metric(formattedPost.stats.score)}
+- Upvote Ratio: ${ratio(formattedPost.stats.upvoteRatio)}
+- Comments: ${metric(formattedPost.stats.comments)}`
 }
 
 ## Metadata
@@ -1712,11 +1724,11 @@ server.addTool({
 
     return result.fold<string | ContentResult>(
       (err) => toolError(`Failed to get comments: ${err.message}`),
-      ({ post, comments, moreIds }) => {
+      ({ post, comments, moreIds, commentCoverage }) => {
         // Archive scores and counts lag, so the keyless header leaves them out.
         const statsLine = client.keyless
           ? ""
-          : `- Score: ${post.score.toLocaleString()} | Comments: ${post.numComments.toLocaleString()}\n`
+          : `- Score: ${metric(post.score)} | Comments: ${metric(post.numComments)}\n`
         const header = `# Comments for: ${post.title}
 
 **Post by u/${post.author} in r/${post.subreddit}**
@@ -1732,7 +1744,7 @@ ${statsLine}- Posted: ${new Date(post.createdUtc * 1000).toLocaleString()}
             const authorBadge = comment.isSubmitter ? " **[OP]**" : ""
             const editedBadge = comment.edited ? " *(edited)*" : ""
 
-            return `${indent} **u/${comment.author}**${authorBadge}${editedBadge} (${comment.score.toLocaleString()} points)
+            return `${indent} **u/${comment.author}**${authorBadge}${editedBadge} (${metric(comment.score)} points)
 
 ${comment.body}
 
@@ -1753,6 +1765,7 @@ ${comment.body}
           (commentSummaries ||
             "No comments returned in this source snapshot; this does not establish current Reddit absence.") +
           moreHint +
+          (commentCoverage ? `\n\nComment coverage: ${JSON.stringify(commentCoverage)}` : "") +
           sortNote +
           archiveDisclaimer(client)
         )
@@ -1799,7 +1812,7 @@ server.addTool({
             return `### ${index + 1}. u/${comment.author} ${flags.join(" ")}
 > ${formatted.content}
 
-- Score: ${comment.score.toLocaleString()}
+- Score: ${metric(comment.score)}
 - Link: ${formatted.link}`
           })
           .join("\n\n")

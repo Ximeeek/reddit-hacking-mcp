@@ -5,9 +5,11 @@
 import type { Either } from "functype"
 
 import type { RedditError } from "../client/errors"
-import { ValidationError } from "../client/errors"
+import { ApiError, ValidationError } from "../client/errors"
 import type { Page, RedditPost } from "../types"
 import { normalizeSubreddit } from "../utils/reddit-identifiers"
+import { createRequestContext, currentRequestContext, runWithRequestContext } from "../utils/request-context"
+import { unicodeSafeSlice } from "../utils/unicode-slice"
 import {
   inferTopic,
   MAX_SEARCH_COMMUNITIES,
@@ -33,6 +35,7 @@ export type ResearchReader = {
   ): Promise<Either<RedditError, Page<RedditPost>>>
 }
 export type ResearchOptions = {
+  readonly signal?: AbortSignal
   readonly topic?: ResearchTopic
   readonly subreddits?: readonly string[]
   readonly pagesPerCommunity?: number
@@ -46,20 +49,81 @@ const CLASSIFIED =
   /\b(hiring|recruiting|selling|buying|recruitment)\b|looking for.{0,80}(collaborat|team|contributors)|\[sell/i
 
 export class ResearchService {
-  private queue: Promise<unknown> = Promise.resolve()
+  private readonly queue: { start: () => void }[] = []
+  private active = false
+  private pending = 0
 
   constructor(
     private readonly reader: ResearchReader,
     private readonly now: () => number = Date.now,
-  ) {}
-
-  search(query: string, options: ResearchOptions = {}) {
-    const task = this.queue.then(() => this.execute(query, options))
-    this.queue = task.catch(() => undefined)
-    return task
+    private readonly policy: { readonly maxPending?: number; readonly timeoutMs?: number } = {},
+  ) {
+    if (
+      !Number.isSafeInteger(policy.maxPending ?? 32) ||
+      (policy.maxPending ?? 32) < 1 ||
+      !Number.isSafeInteger(policy.timeoutMs ?? 40_000) ||
+      (policy.timeoutMs ?? 40_000) < 1
+    )
+      throw new ValidationError("Invalid research admission/time budget.")
   }
 
-  private async execute(query: string, options: ResearchOptions) {
+  search(query: string, options: ResearchOptions = {}) {
+    const parent = currentRequestContext()
+    const signals = [options.signal, parent?.signal].filter((value): value is AbortSignal => value !== undefined)
+    const signal = signals.length ? AbortSignal.any(signals) : undefined
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    if (this.pending >= (this.policy.maxPending ?? 32))
+      return Promise.reject(
+        new ApiError("CLIENT_BUSY: Research pending request limit reached; retry after current work finishes."),
+      )
+    const request = createRequestContext(
+      this.policy.timeoutMs ?? 40_000,
+      signal ? { signal, deadline: parent?.deadline ?? Infinity } : undefined,
+    )
+    const admittedAt = this.now()
+    this.pending++
+    return new Promise<Awaited<ReturnType<typeof this.execute>>>((resolve, reject) => {
+      let settled = false
+      let started = false
+      const finish = (error?: unknown, value?: Awaited<ReturnType<typeof this.execute>>) => {
+        if (settled) return
+        settled = true
+        request.dispose()
+        request.context.signal.removeEventListener("abort", cancel)
+        const position = this.queue.indexOf(job)
+        if (position >= 0) this.queue.splice(position, 1)
+        this.pending--
+        if (started) this.active = false
+        if (error !== undefined) reject(error)
+        else resolve(value!)
+        this.drain()
+      }
+      const cancel = () => finish(request.context.signal.reason)
+      const job = {
+        start: () => {
+          started = true
+          this.active = true
+          if (request.context.signal.aborted) return cancel()
+          void runWithRequestContext(request.context, () => this.execute(query, options, admittedAt)).then(
+            (value) => finish(undefined, value),
+            (error: unknown) => finish(error),
+          )
+        },
+      }
+      request.context.signal.addEventListener("abort", cancel, { once: true })
+      this.queue.push(job)
+      if (request.context.signal.aborted) cancel()
+      else this.drain()
+    })
+  }
+
+  private drain() {
+    if (!this.active) this.queue.shift()?.start()
+  }
+
+  private async execute(query: string, options: ResearchOptions, admittedAt = this.now()) {
+    const request = currentRequestContext()
+    request?.signal.throwIfAborted()
     if (!query.trim() || query.length > 300 || queryGroups(query).length === 0) {
       throw new ValidationError("Supply a query containing searchable terms (at most 300 characters).")
     }
@@ -97,7 +161,7 @@ export class ResearchService {
         `Continuation cursors must be issued ${live ? "Reddit post fullnames" : "timestamp strings"} keyed by a selected community.`,
       )
     }
-    const started = this.now()
+    const started = admittedAt
     const observedAt = new Date(started).toISOString()
     const until = Math.floor(started / 1000)
     const since = live ? 0 : until - 10 * 366 * 86400
@@ -121,6 +185,7 @@ export class ResearchService {
     }[] = []
     let stoppedForRateLimit = false
     for (const subreddit of communities) {
+      request?.signal.throwIfAborted()
       if (this.now() - started > 40_000 || stoppedForRateLimit) {
         coverage.push({
           subreddit,
@@ -135,6 +200,7 @@ export class ResearchService {
       const state: (typeof coverage)[number] = { subreddit, pages: 0, scannedPosts: 0, exhausted: false }
       coverage.push(state)
       for (let page = 0; page < pages; page++) {
+        request?.signal.throwIfAborted()
         if (this.now() - started > 40_000) {
           state.error = "Request time budget reached."
           break
@@ -144,6 +210,7 @@ export class ResearchService {
             live && this.reader.searchLivePosts
               ? await this.reader.searchLivePosts(liveQuery, subreddit, 100, cursor)
               : await this.reader.listSubredditPosts(subreddit, 100, cursor, { since, until })
+          request?.signal.throwIfAborted()
           if (result.isLeft()) {
             const error = result.swap().orThrow(() => new Error("Expected a failure result"))
             state.error = error.message
@@ -151,6 +218,11 @@ export class ResearchService {
             break
           }
           const data = result.orThrow((error) => error)
+          if (data.items.some((post) => post.subreddit.toLowerCase() !== subreddit)) {
+            throw new ApiError(
+              `SOURCE_MISMATCH: Research response contains rows outside requested r/${subreddit}; page rejected.`,
+            )
+          }
           state.pages += 1
           state.scannedPosts += data.items.length
           for (const post of data.items) {
@@ -177,6 +249,7 @@ export class ResearchService {
           state.nextBefore = next
           cursor = next
         } catch (error) {
+          request?.signal.throwIfAborted()
           state.error = error instanceof Error ? error.message : "Unexpected reader failure"
           break
         }
@@ -205,7 +278,7 @@ export class ResearchService {
           matchedGroups: match.matchedGroups,
           missingGroups: match.missingGroups,
           relevanceScore: match.score * 10 + titleMatch.score * 3,
-          excerpt: text.slice(at, at + 700),
+          excerpt: unicodeSafeSlice(text, at, at + 700),
           classified: CLASSIFIED.test(post.title),
         }
       })
