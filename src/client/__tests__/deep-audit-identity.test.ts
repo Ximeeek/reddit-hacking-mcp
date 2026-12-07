@@ -203,6 +203,33 @@ describe("deep audit D12 bounded comment traversal", () => {
     expect(result.moreIds).toEqual(["first", "second"])
     expect(result.coverage).toMatchObject({ complete: false, collapsedComments: 2, limitsReached: [] })
   })
+  it.each([{ ids: ["_"] }, { ids: [] }])(
+    "discloses unresolved continue-thread stubs without invented recovery IDs",
+    ({ ids }) => {
+      const tree = [{ kind: "more", data: { children: ids } }] as unknown as {
+        kind: string
+        data: RedditApiCommentTreeData
+      }[]
+      const result = parseCommentTreeWithCoverage(tree, "fixture")
+      expect(result.moreIds).toEqual([])
+      expect(result.coverage).toMatchObject({ complete: false, collapsedNodes: 1, unresolvedCollapsedNodes: 1 })
+    },
+  )
+  it("shares the node inspection budget across all collapsed ID arrays", () => {
+    const tree = Array.from({ length: 100 }, () => ({
+      kind: "more",
+      data: { children: Array.from({ length: 100 }, (_, i) => `id${i}`) },
+    })) as unknown as { kind: string; data: RedditApiCommentTreeData }[]
+    const result = parseCommentTreeWithCoverage(tree, "fixture", { maxNodes: 10 })
+    expect(result.coverage).toMatchObject({
+      complete: false,
+      visitedNodes: 10,
+      collapsedNodes: 1,
+      omittedCollapsedIds: 91,
+      recoveryComplete: false,
+    })
+    expect(result.moreIds).toHaveLength(9)
+  })
   it("rejects cyclic input with a stable upstream error", () => {
     const data = comment() as RedditApiCommentTreeData
     Object.assign(data, { replies: { data: { children: [{ kind: "t1", data }] } } })

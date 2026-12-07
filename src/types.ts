@@ -212,6 +212,8 @@ export type CommentTreeCoverage = {
   readonly omittedBranchRoots: number
   readonly unvisitedDescendantsUnknown: boolean
   readonly collapsedComments: number
+  readonly collapsedNodes: number
+  readonly unresolvedCollapsedNodes: number
   readonly omittedCollapsedIds: number
   readonly returnedRecoveryIds: number
   readonly recoveryComplete: boolean

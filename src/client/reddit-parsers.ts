@@ -190,6 +190,8 @@ export function parseCommentTreeWithCoverage(
   let visitedNodes = 0
   let omittedBranchRoots = 0
   let collapsedComments = 0
+  let collapsedNodes = 0
+  let unresolvedCollapsedNodes = 0
   let omittedCollapsedIds = 0
   let recoveryComplete = true
   let recoveryInspected = 0
@@ -229,6 +231,8 @@ export function parseCommentTreeWithCoverage(
     if (seen.has(item.data)) throw new ApiError("Invalid upstream comment tree: cyclic or reused node.")
     seen.add(item.data)
     if (item.kind === "more") {
+      collapsedNodes++
+      const collapsedBefore = collapsedComments
       const ids = item.data.children
       if (!Array.isArray(ids)) throw new ApiError("Invalid upstream collapsed comment IDs.")
       let inspected = 0
@@ -242,6 +246,7 @@ export function parseCommentTreeWithCoverage(
           else recoveryComplete = false
         }
       }
+      if (collapsedBefore === collapsedComments) unresolvedCollapsedNodes++
       if (inspected < ids.length) {
         limits.add("nodes")
         omittedCollapsedIds += ids.length - inspected
@@ -275,7 +280,7 @@ export function parseCommentTreeWithCoverage(
     comments,
     moreIds: [...more],
     coverage: {
-      complete: limits.size === 0 && collapsedComments === 0,
+      complete: limits.size === 0 && collapsedNodes === 0,
       visitedNodes,
       returnedComments: comments.length,
       maxNodes,
@@ -285,6 +290,8 @@ export function parseCommentTreeWithCoverage(
       omittedBranchRoots,
       unvisitedDescendantsUnknown: limits.size > 0,
       collapsedComments,
+      collapsedNodes,
+      unresolvedCollapsedNodes,
       omittedCollapsedIds,
       returnedRecoveryIds: more.size,
       recoveryComplete: recoveryComplete && limits.size === 0,
