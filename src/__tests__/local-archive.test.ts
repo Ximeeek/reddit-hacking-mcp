@@ -36,6 +36,47 @@ describe.skipIf(Number(process.versions.node.split(".")[0]) < 24)("persistent lo
     global.fetch = originalFetch
   })
 
+  it("preserves unknown metrics and missing attribution through local JSON storage", () => {
+    store.importPosts(
+      [
+        {
+          ...post("unknown"),
+          score: null,
+          upvoteRatio: null,
+          numComments: null,
+          author: "[unknown]",
+          missingAuthor: true,
+        },
+        { ...post("zero"), score: 0, upvote_ratio: 0, num_comments: 0 },
+      ],
+      "metric_fixture",
+    )
+    expect(store.getPost("unknown")).toMatchObject({
+      score: null,
+      upvoteRatio: null,
+      numComments: null,
+      missingAuthor: true,
+    })
+    expect(store.getPost("zero")).toMatchObject({ score: 0, upvoteRatio: 0, numComments: 0 })
+    expect(store.search("HWID").items.find((item) => item.id === "unknown")).toMatchObject({
+      score: null,
+      upvoteRatio: null,
+      numComments: null,
+    })
+  })
+
+  it("retains null snake-case metric precedence and rejects malformed supplied metrics atomically", () => {
+    store.importPosts(
+      [{ ...post("nulls"), upvote_ratio: null, upvoteRatio: 1, num_comments: null, numComments: 100 }],
+      "metric_fixture",
+    )
+    expect(store.getPost("nulls")).toMatchObject({ upvoteRatio: null, numComments: null })
+    expect(() => store.importPosts([{ ...post("bad"), score: "not a number" }], "invalid_metrics")).toThrow(
+      "numeric metric",
+    )
+    expect(store.stats().indexedPosts).toBe(1)
+  })
+
   it("finds imported historical HWID posts without a network request", () => {
     store.importPosts([post("a1", "Older HWID report", "", 1433949174)], "synthetic_unit_fixture")
     const network = vi.fn().mockRejectedValue(new Error("Network disabled"))

@@ -11,8 +11,9 @@ import { fileURLToPath } from "node:url"
 import { Option } from "functype"
 
 import { ApiError, NotFoundError, ValidationError } from "./client/errors"
+import { unavailableAuthor } from "./client/source-scope"
 import { canonicalText, matchQuery, queryGroups, queryIssue } from "./research/matching"
-import type { LocalIndexInfo, Page, RedditPost } from "./types"
+import type { LocalIndexInfo, Page, RedditMetric, RedditPost } from "./types"
 import { normalizeSubreddit, normalizeThingId } from "./utils/reddit-identifiers"
 
 const SCHEMA_VERSION = "1"
@@ -49,6 +50,13 @@ export function defaultLocalArchivePath(): string {
   return fileURLToPath(new URL("../.local/reddit-archive.sqlite", import.meta.url))
 }
 
+function archiveMetric(value: unknown, name: string, min = -Infinity, max = Infinity): RedditMetric {
+  if (value === undefined || value === null) return null
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max)
+    throw new ValidationError(`Invalid local post ${name}: expected a finite numeric metric or null.`)
+  return value
+}
+
 function normalizePost(value: unknown): RedditPost {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new ValidationError("Expected a Reddit post object.")
@@ -70,13 +78,17 @@ function normalizePost(value: unknown): RedditPost {
     subreddit,
     title: raw.title,
     author: typeof raw.author === "string" ? raw.author : "[unknown]",
+    ...(typeof raw.author !== "string" || unavailableAuthor(raw.author) ? { missingAuthor: true } : {}),
     selftext: typeof raw.selftext === "string" ? raw.selftext : "",
     url: typeof raw.url === "string" ? raw.url : undefined,
-    score: typeof raw.score === "number" && Number.isFinite(raw.score) ? raw.score : 0,
-    upvoteRatio:
-      typeof (raw.upvote_ratio ?? raw.upvoteRatio) === "number" ? Number(raw.upvote_ratio ?? raw.upvoteRatio) : 0,
-    numComments:
-      typeof (raw.num_comments ?? raw.numComments) === "number" ? Number(raw.num_comments ?? raw.numComments) : 0,
+    score: archiveMetric(raw.score, "score"),
+    upvoteRatio: archiveMetric(
+      raw.upvote_ratio !== undefined ? raw.upvote_ratio : raw.upvoteRatio,
+      "upvote_ratio",
+      0,
+      1,
+    ),
+    numComments: archiveMetric(raw.num_comments !== undefined ? raw.num_comments : raw.numComments, "num_comments", 0),
     createdUtc,
     over18: Boolean(raw.over_18 ?? raw.over18),
     spoiler: Boolean(raw.spoiler),
