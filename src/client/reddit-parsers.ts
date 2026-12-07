@@ -294,7 +294,7 @@ export function parseCommentTreeWithCoverage(
       unresolvedCollapsedNodes,
       omittedCollapsedIds,
       returnedRecoveryIds: more.size,
-      recoveryComplete: recoveryComplete && limits.size === 0,
+      recoveryComplete: recoveryComplete && limits.size === 0 && unresolvedCollapsedNodes === 0,
       recoveryGuidance:
         "Recovery IDs are a bounded set of collapsed or omitted branch roots. Reread the original post with a larger limit or inspect its direct Reddit URL for unvisited descendants.",
     },

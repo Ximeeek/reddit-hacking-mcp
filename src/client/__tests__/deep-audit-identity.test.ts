@@ -212,7 +212,12 @@ describe("deep audit D12 bounded comment traversal", () => {
       }[]
       const result = parseCommentTreeWithCoverage(tree, "fixture")
       expect(result.moreIds).toEqual([])
-      expect(result.coverage).toMatchObject({ complete: false, collapsedNodes: 1, unresolvedCollapsedNodes: 1 })
+      expect(result.coverage).toMatchObject({
+        complete: false,
+        collapsedNodes: 1,
+        unresolvedCollapsedNodes: 1,
+        recoveryComplete: false,
+      })
     },
   )
   it("shares the node inspection budget across all collapsed ID arrays", () => {
