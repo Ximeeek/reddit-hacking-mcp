@@ -46,7 +46,15 @@ export function archiveWindow(timeFilter: string = "all", after?: string): Archi
 }
 
 export function archiveWindowParams(window: ArchiveWindow): Record<string, string> {
-  return { after: String(window.since), before: String(Math.min(Number(window.before ?? window.until), window.until)) }
+  return {
+    after: archiveTimestampParam(window.since),
+    before: archiveTimestampParam(Math.min(Number(window.before ?? window.until), window.until)),
+  }
+}
+
+/** Arctic rejects tiny numeric epochs, including zero; ISO retains the actual bound. */
+export function archiveTimestampParam(seconds: number): string {
+  return seconds < 100_000_000 ? new Date(seconds * 1000).toISOString() : String(seconds)
 }
 
 export function windowedArchivePage<T extends { readonly createdUtc: number }>(

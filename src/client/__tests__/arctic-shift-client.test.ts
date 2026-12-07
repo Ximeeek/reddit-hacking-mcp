@@ -483,7 +483,10 @@ describe("RedditClient keyless routing", () => {
   })
 
   it("notes that the archive ignored a non-new sort for user posts", async () => {
-    mockFetch.mockResolvedValueOnce(jsonResponse(fixture("posts-search")))
+    const source = JSON.parse(fixture("posts-search")) as { data: Array<Record<string, unknown>> }
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse(JSON.stringify({ ...source, data: source.data.map((row) => ({ ...row, author: "spez" })) })),
+    )
 
     const page = (await new RedditClient(keylessConfig).getUserPosts("spez", { sort: "top", limit: 3 })).orThrow()
 

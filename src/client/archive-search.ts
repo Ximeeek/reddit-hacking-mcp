@@ -6,6 +6,7 @@ import { Option } from "functype"
 
 import { matchQuery, queryIssue } from "../research/matching"
 import type { ArchiveSearchMode, Page, RedditPost, SearchCoverage, SearchSourceError } from "../types"
+import { currentRequestContext } from "../utils/request-context"
 import { ApiError, HttpError, ValidationError } from "./errors"
 
 export const MAX_ARCHIVE_SCAN_PAGES = 3
@@ -64,6 +65,13 @@ function sourceError(error: unknown, now: number): SearchSourceError {
   }
 }
 
+function assertRequestActive(): void {
+  const context = currentRequestContext()
+  context?.signal.throwIfAborted()
+  if (context && Date.now() >= context.deadline)
+    throw new ApiError("REQUEST_TIMEOUT: Archive search request time budget exhausted.")
+}
+
 /** Owns only search recovery policy; the archive client retains HTTP, caching and parsing. */
 export class ArchiveSearch {
   private readonly now: () => number
@@ -77,6 +85,7 @@ export class ArchiveSearch {
   }
 
   async search(query: string, options: Options): Promise<Page<RedditPost>> {
+    assertRequestActive()
     const issue = queryIssue(query).orUndefined()
     if (issue) throw new ValidationError(issue)
     const mode = options.archiveMode ?? "auto"
@@ -119,6 +128,7 @@ export class ArchiveSearch {
             true,
             Math.max(1, ARCHIVE_SEARCH_BUDGET_MS - (this.now() - started)),
           )
+          assertRequestActive()
           if (raw.length > keywordPageSize || raw.some((post) => !CURSOR.test(String(post.createdUtc))))
             throw new ApiError("Archive returned an invalid keyword page.")
           const posts = [...raw].sort((a, b) => a.createdUtc - b.createdUtc || a.id.localeCompare(b.id))
@@ -151,6 +161,7 @@ export class ArchiveSearch {
             },
           }
         } catch (error) {
+          assertRequestActive()
           if (!timeoutCanFallBack(error)) throw error
           const failure = sourceError(error, this.now())
           upstreamError = Option(failure)
@@ -181,6 +192,7 @@ export class ArchiveSearch {
     let stopReason: SearchCoverage["stopReason"] = "page_limit"
 
     for (let page = 0; page < maxPages; page++) {
+      assertRequestActive()
       if (this.now() - started >= ARCHIVE_SEARCH_BUDGET_MS) {
         stopReason = "time_budget"
         break
@@ -197,6 +209,7 @@ export class ArchiveSearch {
           true,
           Math.max(1, ARCHIVE_SEARCH_BUDGET_MS - (this.now() - started)),
         )
+        assertRequestActive()
         if (
           raw.length > PAGE_SIZE ||
           raw.some((post) => !Number.isSafeInteger(post.createdUtc) || post.createdUtc <= 0)
@@ -251,6 +264,7 @@ export class ArchiveSearch {
           break
         }
       } catch (error) {
+        assertRequestActive()
         if (pages === 0) {
           const failure = upstreamError.orUndefined()
           if (!failure) throw error
@@ -271,6 +285,7 @@ export class ArchiveSearch {
           (error) => ` Keyword search failed: ${error.message}`,
         )}`,
       )
+    assertRequestActive()
     const items = hits.slice(0, options.limit)
     if (hits.length > items.length) {
       cursor = String(items.at(-1)!.createdUtc)

@@ -21,22 +21,25 @@ import type {
   RedditUser,
 } from "../types"
 import { normalizeSubreddit, normalizeThingId, normalizeUsername } from "../utils/reddit-identifiers"
+import { currentRequestContext } from "../utils/request-context"
 import { ArchiveSearch, type ArchiveSearchPolicy } from "./archive-search"
-import { archiveWindow, archiveWindowParams, windowedArchivePage } from "./archive-window"
+import { archiveTimestampParam, archiveWindow, archiveWindowParams, windowedArchivePage } from "./archive-window"
+import { ArcticRequestBudget, type ArcticRequestPolicy } from "./arctic-request"
 import type { RedditError } from "./errors"
 import { ApiError, classifyRedditError, HttpError, NotFoundError, ValidationError } from "./errors"
+import { abortableWait } from "./oauth-request"
 import {
   assertCommentContext,
   assertPostIdentity,
-  collectMoreIds,
   parseCommentData,
-  parseCommentTree,
+  parseCommentTreeWithCoverage,
   parsePostData,
   parseRuleData,
   parseSubredditData,
   parseSubredditSearchData,
 } from "./reddit-parsers"
 import type { ResponseCache } from "./response-cache"
+import { assertRequestedScope, assertSubredditScope, attributionNotice } from "./source-scope"
 
 /**
  * Keyless read backend over the Arctic Shift archive (https://github.com/ArthurHeitmann/arctic_shift),
@@ -162,21 +165,29 @@ function pageOf<T extends { readonly createdUtc: number }>(items: readonly T[], 
   return { items, source: "arctic", ...after }
 }
 
+function withAttributionNotice<T extends { readonly author: string }>(page: Page<T>): Page<T> {
+  const attribution = attributionNotice(page.items)
+  return attribution.notice ? { ...page, notice: [page.notice, attribution.notice].filter(Boolean).join(" ") } : page
+}
+
 export class ArcticShiftClient {
   private readonly userAgent: string
   private readonly cache?: ResponseCache
   private readonly throttleDelays: ThrottleDelays
   private readonly archiveSearch: ArchiveSearch
+  private readonly requestBudget: ArcticRequestBudget
 
   constructor(
     userAgent: string,
     cache?: ResponseCache,
     throttleDelays: ThrottleDelays = THROTTLE_DELAYS,
     searchPolicy: ArchiveSearchPolicy = {},
+    requestPolicy: ArcticRequestPolicy = {},
   ) {
     this.userAgent = userAgent
     this.cache = cache
     this.throttleDelays = throttleDelays
+    this.requestBudget = new ArcticRequestBudget(requestPolicy)
     this.archiveSearch = new ArchiveSearch(async (params, retryTimeout, budgetMs) => {
       const posts = await this.request<readonly RedditApiPostData[]>(
         "/posts/search",
@@ -186,7 +197,9 @@ export class ArcticShiftClient {
         budgetMs === undefined ? undefined : Date.now() + budgetMs,
       )
       if (!Array.isArray(posts)) throw new ApiError("Archive returned an invalid listing response.")
-      return posts.map(parsePostData)
+      const parsed = posts.map(parsePostData)
+      assertRequestedScope(parsed, { subreddit: params.subreddit })
+      return parsed
     }, searchPolicy)
   }
 
@@ -198,26 +211,52 @@ export class ArcticShiftClient {
     retryTimeout: boolean = true,
     deadline?: number,
   ): Promise<T> {
-    if (deadline !== undefined && Date.now() >= deadline) throw new ApiError("Archive search time budget exhausted.")
+    const context = currentRequestContext()
+    return this.requestBudget.run(
+      (signal, admittedDeadline) =>
+        this.requestWithin<T>(path, params, retried, retryTimeout, signal, admittedDeadline),
+      context?.signal,
+      Math.min(deadline ?? Infinity, context?.deadline ?? Infinity),
+    )
+  }
+
+  private async requestWithin<T>(
+    path: string,
+    params: Record<string, string>,
+    retried: boolean,
+    retryTimeout: boolean,
+    signal: AbortSignal,
+    deadline: number,
+  ): Promise<T> {
+    signal.throwIfAborted()
+    if (Date.now() >= deadline) throw new ApiError("REQUEST_TIMEOUT: Archive time budget exhausted.")
     const url = `${BASE_URL}${path}?${new URLSearchParams(params)}`
     const cached = this.cache?.get(url)
     // Only successes are cached, so a cached entry never needs its rate-limit headers.
     const { status, body, resetSeconds } =
-      cached !== undefined ? { ...cached, resetSeconds: Option.none<number>() } : await this.fetchBody(url, deadline)
+      cached !== undefined ? { ...cached, resetSeconds: Option.none<number>() } : await this.fetchBody(url, signal)
 
-    const decoded: unknown = Try(() => JSON.parse(body) as unknown).getOrElse(() => ({
-      data: null,
-      error: `HTTP ${status}`,
-    }))
-    if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded) || !("data" in decoded))
-      throw new ApiError("Archive returned an invalid response envelope.")
-    const json = decoded as ArcticResponse<T>
-    if (json.error !== undefined && typeof json.error !== "string")
+    signal.throwIfAborted()
+    const decoded: unknown = Try(() => JSON.parse(body) as unknown).getOrElse(() => undefined)
+    const envelope = decoded !== null && typeof decoded === "object" && !Array.isArray(decoded) ? decoded : undefined
+    const error = envelope && "error" in envelope ? envelope.error : undefined
+    if (status >= 200 && status < 300 && error !== undefined && typeof error !== "string")
       throw new ApiError("Archive returned an invalid error envelope.")
-    if (json.data !== null && !Array.isArray(json.data))
-      throw new ApiError("Archive returned a non-array source payload.")
-    if (status < 200 || status >= 300 || json.error !== undefined || json.data === null) {
-      const detail = (json.error ?? `HTTP ${status}`).slice(0, ERROR_TEXT_MAX_LENGTH)
+    // HTTP policy comes first: an unrecognized error body must not erase 429 retries
+    // or the query-timeout signal used by bounded archive scan recovery.
+    if (
+      status < 200 ||
+      status >= 300 ||
+      error !== undefined ||
+      (envelope && "data" in envelope && envelope.data === null)
+    ) {
+      const detail = Array.from(
+        (typeof error === "string" ? error : body.trim() || `HTTP ${status}`)
+          .slice(0, ERROR_TEXT_MAX_LENGTH * 2)
+          .replace(/\s+/gu, " "),
+      )
+        .slice(0, ERROR_TEXT_MAX_LENGTH)
+        .join("")
       const queryTimeout = [408, 422, 500, 502, 503, 504].includes(status) && /timeout|timed out/i.test(detail)
       if (queryTimeout && !retryTimeout) {
         throw new HttpError(status, `HTTP ${status}: ${detail}. ${throttleMessage(status, resetSeconds)}`)
@@ -230,32 +269,40 @@ export class ArcticShiftClient {
             status === 429
               ? throttleWaitMs(resetSeconds, this.throttleDelays)
               : Math.min(this.throttleDelays.fallbackMs, this.throttleDelays.maxWaitMs)
-          if (deadline !== undefined && Date.now() + delay >= deadline)
+          if (Date.now() + delay >= deadline)
             throw new HttpError(status, `HTTP ${status}: ${detail}. Retry exceeds the search time budget.`)
-          await new Promise((resolve) => setTimeout(resolve, delay))
-          return this.request<T>(path, params, true, retryTimeout, deadline)
+          await abortableWait(delay, signal)
+          return this.requestWithin<T>(path, params, true, retryTimeout, signal, deadline)
         }
         throw new HttpError(status, `HTTP ${status}: ${detail}. ${throttleMessage(status, resetSeconds)}`)
       }
       throw status >= 400
-        ? new HttpError(status, `Arctic Shift error: ${detail}`)
+        ? new HttpError(status, `HTTP ${status}: Arctic Shift error: ${detail}`)
         : new ApiError(`Arctic Shift error: ${detail}`)
     }
 
+    if (!envelope || !("data" in envelope)) throw new ApiError("Archive returned an invalid response envelope.")
+    const json = envelope as ArcticResponse<T>
+    if (!Array.isArray(json.data)) throw new ApiError("Archive returned a non-array source payload.")
+
+    signal.throwIfAborted()
+    if (Date.now() >= deadline) throw new ApiError("REQUEST_TIMEOUT: Archive time budget exhausted.")
     if (cached === undefined) this.cache?.set(url, body, status)
     return json.data
   }
 
   private async fetchBody(
     url: string,
-    deadline?: number,
+    signal: AbortSignal,
   ): Promise<{ readonly status: number; readonly body: string; readonly resetSeconds: Option<number> }> {
-    const response = await fetch(url, {
-      headers: { "User-Agent": this.userAgent, Accept: "application/json" },
-      signal: AbortSignal.timeout(Math.max(1, Math.min(12_000, (deadline ?? Date.now() + 12_000) - Date.now()))),
-      redirect: "error",
-    })
-    return { status: response.status, body: await response.text(), resetSeconds: resetSecondsOf(response.headers) }
+    const { response, body } = await this.requestBudget.body(
+      url,
+      {
+        headers: { "User-Agent": this.userAgent, Accept: "application/json" },
+      },
+      signal,
+    )
+    return { status: response.status, body, resetSeconds: resetSecondsOf(response.headers) }
   }
 
   async listSubredditPosts(
@@ -278,10 +325,14 @@ export class ArcticShiftClient {
         sort: "desc",
         limit: String(size),
         ...(window ? archiveWindowParams(window) : cursorParam(after)),
-        ...(range !== undefined ? { after: String(range.since), before: after ?? String(range.until) } : {}),
+        ...(range !== undefined
+          ? { after: archiveTimestampParam(range.since), before: after ?? archiveTimestampParam(range.until) }
+          : {}),
       })
       const parsed = posts.map(parsePostData)
-      return window ? windowedArchivePage(parsed, size, window, requestedSort, timeFilter) : pageOf(parsed, size)
+      assertRequestedScope(parsed, { subreddit })
+      const page = window ? windowedArchivePage(parsed, size, window, requestedSort, timeFilter) : pageOf(parsed, size)
+      return withAttributionNotice(page)
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
@@ -375,9 +426,11 @@ export class ArcticShiftClient {
         link_id: `t3_${post.id}`,
         limit: String(clampLimit(limit, MAX_COMMENT_TREE_LIMIT)),
       })
-      const comments = parseCommentTree(tree, post.title)
-      assertCommentContext(comments, post.id, undefined, subreddit ?? post.subreddit)
-      return { post, comments, moreIds: collectMoreIds(tree) }
+      const parsed = parseCommentTreeWithCoverage(tree, post.title, {
+        maxComments: clampLimit(limit, MAX_COMMENT_TREE_LIMIT),
+      })
+      assertCommentContext(parsed.comments, post.id, undefined, subreddit ?? post.subreddit)
+      return { post, comments: parsed.comments, moreIds: parsed.moreIds, commentCoverage: parsed.coverage }
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
@@ -460,7 +513,9 @@ export class ArcticShiftClient {
         ...(window ? archiveWindowParams(window) : cursorParam(after)),
       })
       const parsed = posts.map(parsePostData)
-      return window ? windowedArchivePage(parsed, size, window, requestedSort, timeFilter) : pageOf(parsed, size)
+      assertRequestedScope(parsed, { username })
+      const page = window ? windowedArchivePage(parsed, size, window, requestedSort, timeFilter) : pageOf(parsed, size)
+      return withAttributionNotice(page)
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
@@ -486,7 +541,9 @@ export class ArcticShiftClient {
         ...(window ? archiveWindowParams(window) : cursorParam(after)),
       })
       const parsed = comments.map((comment) => parseCommentData(comment))
-      return window ? windowedArchivePage(parsed, size, window, requestedSort, timeFilter) : pageOf(parsed, size)
+      assertRequestedScope(parsed, { username })
+      const page = window ? windowedArchivePage(parsed, size, window, requestedSort, timeFilter) : pageOf(parsed, size)
+      return withAttributionNotice(page)
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
   }
@@ -501,6 +558,7 @@ export class ArcticShiftClient {
       if (sub === undefined) {
         throw new NotFoundError(`r/${subreddit} is not in the Arctic Shift archive`)
       }
+      assertSubredditScope(sub.display_name, subreddit)
       return parseSubredditData(sub)
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
@@ -516,6 +574,7 @@ export class ArcticShiftClient {
       if (entry === undefined) {
         throw new NotFoundError(`No rules for r/${subreddit} in the Arctic Shift archive`)
       }
+      assertSubredditScope(entry.subreddit, subreddit)
       return entry.rules.map(parseRuleData)
     })
     return attempt.toEither((error) => classifyRedditError(error, context))
