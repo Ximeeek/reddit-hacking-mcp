@@ -2,6 +2,8 @@
  * Protocol adapter: each transport owns its request IDs, controllers and lifecycle;
  * try/finally cleanup spans the HTTP stream and cannot be captured as a synchronous Try.
  */
+import { randomUUID } from "node:crypto"
+
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js"
@@ -20,11 +22,15 @@ export class CancellationTransport implements Transport {
   onclose?: Transport["onclose"]
   onerror?: Transport["onerror"]
   onmessage?: Transport["onmessage"]
-  private readonly pending = new Map<string, ReturnType<typeof createRequestContext>>()
-  private readonly originalIds = new Map<string, string | number>()
+  private readonly idPrefix = `mcp-execution:${randomUUID()}:`
+  private readonly pending = new Map<
+    string,
+    { id: string | number; request: ReturnType<typeof createRequestContext> }
+  >()
+  private readonly incomingIds = new Map<string | number, string>()
 
   contextFor(id?: string) {
-    return id === undefined ? undefined : this.pending.get(id)?.context
+    return id === undefined ? undefined : this.pending.get(id)?.request.context
   }
 
   constructor(
@@ -41,12 +47,16 @@ export class CancellationTransport implements Transport {
       if ("method" in message && message.method === "notifications/cancelled") {
         const params = message.params as { requestId?: unknown } | undefined
         if (typeof params?.requestId === "string" || typeof params?.requestId === "number") {
-          if (this.originalIds.get(String(params.requestId)) === params.requestId)
-            this.pending.get(String(params.requestId))?.abort(requestAbortError())
+          const internalId = this.incomingIds.get(params.requestId)
+          if (internalId !== undefined) {
+            this.pending.get(internalId)?.request.abort(requestAbortError())
+            this.onmessage?.({ ...message, params: { ...message.params, requestId: internalId } }, extra)
+            return
+          }
         }
       }
       if ("method" in message && message.method === "tools/call" && "id" in message) {
-        if (this.pending.size >= this.maxPending || this.pending.has(String(message.id))) {
+        if (this.pending.size >= this.maxPending || this.incomingIds.has(message.id)) {
           void inner
             .send({
               jsonrpc: "2.0",
@@ -60,29 +70,34 @@ export class CancellationTransport implements Transport {
           return
         }
         const request = createRequestContext(this.timeoutMs)
-        this.pending.set(String(message.id), request)
-        this.originalIds.set(String(message.id), message.id)
+        // Somamcp stringifies context.requestId. A unique internal identity keeps
+        // typed wire IDs and later executions of the same ID independent there too.
+        const internalId = `${this.idPrefix}${randomUUID()}`
+        this.pending.set(internalId, { id: message.id, request })
+        this.incomingIds.set(message.id, internalId)
         // An abandoned/ignored-abort backend cannot retain the admission slot indefinitely.
-        request.context.signal.addEventListener("abort", () => this.finish(message.id, request), { once: true })
-        runWithRequestContext({ ...request.context, transport: "stdio" }, () => this.onmessage?.(message, extra))
+        request.context.signal.addEventListener("abort", () => this.finish(internalId), { once: true })
+        runWithRequestContext({ ...request.context, transport: "stdio" }, () =>
+          this.onmessage?.({ ...message, id: internalId }, extra),
+        )
         return
       }
       this.onmessage?.(message, extra)
     }
   }
 
-  private finish(id: string | number, owner?: ReturnType<typeof createRequestContext>) {
-    const request = this.pending.get(String(id))
-    if (this.originalIds.get(String(id)) !== id || (owner && request !== owner)) return
-    this.pending.delete(String(id))
-    this.originalIds.delete(String(id))
-    request?.dispose()
+  private finish(internalId: string) {
+    const entry = this.pending.get(internalId)
+    if (!entry) return
+    this.pending.delete(internalId)
+    if (this.incomingIds.get(entry.id) === internalId) this.incomingIds.delete(entry.id)
+    entry.request.dispose()
   }
 
   private abortAll() {
-    for (const request of this.pending.values()) request.abort()
+    for (const { request } of this.pending.values()) request.abort()
     this.pending.clear()
-    this.originalIds.clear()
+    this.incomingIds.clear()
   }
 
   start() {
@@ -90,7 +105,15 @@ export class CancellationTransport implements Transport {
   }
 
   async send(message: JSONRPCMessage) {
-    if (!("method" in message) && "id" in message && message.id !== undefined) this.finish(message.id)
+    if (!("method" in message) && typeof message.id === "string" && message.id.startsWith(this.idPrefix)) {
+      const entry = this.pending.get(message.id)
+      // Late replies from expired/cancelled executions cannot answer or retire
+      // a newer request, even when the caller has reused the original wire ID.
+      if (!entry) return
+      this.finish(message.id)
+      await this.inner.send({ ...message, id: entry.id })
+      return
+    }
     await this.inner.send(message)
   }
 

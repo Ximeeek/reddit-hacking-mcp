@@ -12,21 +12,193 @@ import { createRequestContext, currentRequestContext, runWithRequestContext } fr
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 describe("MCP request cancellation bridge", () => {
+  it("executes concurrent numeric and string IDs and preserves both response identities", async () => {
+    const [peer, inner] = InMemoryTransport.createLinkedPair()
+    const server = createServer({
+      name: "typed-id-execution",
+      version: "1.0.0",
+      enableIntrospection: false,
+      backend: createCancellationBackend,
+      backendOptions: { stdioTransport: inner },
+    })
+    const observed = new Map<string, AbortSignal>()
+    const responses: Array<{ id: string | number; result?: unknown }> = []
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    server.addTool({
+      name: "wait",
+      parameters: z.object({ key: z.string() }),
+      execute: async ({ key }) => {
+        observed.set(key, currentRequestContext()!.signal)
+        await gate
+        return key
+      },
+    })
+    peer.onmessage = (message) => {
+      if (!("method" in message) && "id" in message && message.id !== undefined)
+        responses.push({ id: message.id, result: "result" in message ? message.result : undefined })
+    }
+    await server.start({ transportType: "stdio" })
+    await peer.start()
+    try {
+      await peer.send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "wait", arguments: { key: "numeric" } },
+      })
+      await peer.send({
+        jsonrpc: "2.0",
+        id: "1",
+        method: "tools/call",
+        params: { name: "wait", arguments: { key: "string" } },
+      })
+      await vi.waitFor(() => expect(observed.size).toBe(2))
+      expect(observed.get("numeric")).not.toBe(observed.get("string"))
+      release()
+      await vi.waitFor(() => expect(responses).toHaveLength(2))
+      expect(responses).toEqual(
+        expect.arrayContaining([
+          { id: 1, result: { content: [{ type: "text", text: "numeric" }] } },
+          { id: "1", result: { content: [{ type: "text", text: "string" }] } },
+        ]),
+      )
+    } finally {
+      release()
+      await peer.close()
+      await server.stop()
+    }
+  })
+
+  it("does not revive cancelled validation through a newer request using the same wire ID", async () => {
+    const [peer, inner] = InMemoryTransport.createLinkedPair()
+    const server = createServer({
+      name: "cancelled-validation-id-reuse",
+      version: "1.0.0",
+      enableIntrospection: false,
+      backend: createCancellationBackend,
+      backendOptions: { stdioTransport: inner },
+    })
+    let validating = false
+    let validationFinished = false
+    let releaseValidation = () => {}
+    let releaseExecution = () => {}
+    const validation = new Promise<void>((resolve) => {
+      releaseValidation = resolve
+    })
+    const execution = new Promise<void>((resolve) => {
+      releaseExecution = resolve
+    })
+    const observed = new Map<string, AbortSignal>()
+    server.addTool({
+      name: "wait",
+      parameters: z.object({ key: z.string() }).superRefine(async ({ key }) => {
+        if (key === "cancelled") {
+          validating = true
+          await validation
+          validationFinished = true
+        }
+      }),
+      execute: async ({ key }) => {
+        observed.set(key, currentRequestContext()!.signal)
+        await execution
+        return key
+      },
+    })
+    await server.start({ transportType: "stdio" })
+    await peer.start()
+    try {
+      await peer.send({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "wait", arguments: { key: "cancelled" } },
+      })
+      await vi.waitFor(() => expect(validating).toBe(true))
+      await peer.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } })
+      await peer.send({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "wait", arguments: { key: "newer" } },
+      })
+      await vi.waitFor(() => expect(observed.has("newer")).toBe(true))
+      releaseValidation()
+      await vi.waitFor(() => expect(validationFinished).toBe(true))
+      await pause(25)
+      expect([...observed.keys()]).toEqual(["newer"])
+      expect(observed.get("newer")?.aborted).toBe(false)
+      await peer.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } })
+      expect(observed.get("newer")?.aborted).toBe(true)
+    } finally {
+      releaseValidation()
+      releaseExecution()
+      await peer.close()
+      await server.stop()
+    }
+  })
+
+  it("discards an expired execution's late response without retiring a reused wire ID", async () => {
+    const [peer, inner] = InMemoryTransport.createLinkedPair()
+    const bridge = new CancellationTransport(inner, 75)
+    const executions: Array<{ id: string | number; signal: AbortSignal }> = []
+    const replies: unknown[] = []
+    peer.onmessage = (message) => {
+      replies.push(message)
+    }
+    bridge.onmessage = (message) => {
+      if ("method" in message && message.method === "tools/call" && "id" in message)
+        executions.push({ id: message.id, signal: currentRequestContext()!.signal })
+    }
+    await bridge.start()
+    await peer.start()
+    try {
+      const call = { jsonrpc: "2.0" as const, id: 9, method: "tools/call", params: { name: "wait", arguments: {} } }
+      await peer.send(call)
+      await vi.waitFor(() => expect(executions[0]?.signal.aborted).toBe(true))
+      await peer.send(call)
+      expect(executions).toHaveLength(2)
+      await bridge.send({
+        jsonrpc: "2.0",
+        id: executions[0]!.id,
+        result: { content: [{ type: "text", text: "stale" }] },
+      })
+      expect(replies).toEqual([])
+      expect(executions[1]!.signal.aborted).toBe(false)
+      await peer.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 9 } })
+      expect(executions[1]!.signal.aborted).toBe(true)
+    } finally {
+      await bridge.close()
+      await peer.close()
+    }
+  })
+
   it("keeps numeric and string request IDs distinct for cancellation", async () => {
     const [peer, inner] = InMemoryTransport.createLinkedPair()
     const bridge = new CancellationTransport(inner)
-    let signal: AbortSignal | undefined
+    const signals: AbortSignal[] = []
+    let executionId: string | undefined
     bridge.onmessage = (message) => {
-      if ("method" in message && message.method === "tools/call") signal = currentRequestContext()?.signal
+      if ("method" in message && message.method === "tools/call" && "id" in message) {
+        signals.push(currentRequestContext()!.signal)
+        executionId = String(message.id)
+      }
     }
     await bridge.start()
     await peer.start()
     try {
       await peer.send({ jsonrpc: "2.0", id: "1", method: "tools/call", params: { name: "fixture", arguments: {} } })
       await peer.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } })
-      expect(bridge.contextFor("1")?.signal.aborted).toBe(false)
+      expect(bridge.contextFor(executionId)?.signal.aborted).toBe(false)
+      await peer.send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fixture", arguments: {} } })
+      expect(signals).toHaveLength(2)
       await peer.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: "1" } })
-      expect(signal?.aborted).toBe(true)
+      expect(signals[0]!.aborted).toBe(true)
+      expect(signals[1]!.aborted).toBe(false)
+      await peer.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } })
+      expect(signals[1]!.aborted).toBe(true)
     } finally {
       await bridge.close()
       await peer.close()
