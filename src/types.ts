@@ -1,3 +1,6 @@
+// eslint-disable-next-line functype/prefer-option -- Public JSON metrics use null to preserve unknown values across serialization.
+export type RedditMetric = number | null
+
 export type RedditAuthMode = "auto" | "authenticated" | "anonymous"
 
 export type RedditSafeMode = "off" | "standard" | "strict"
@@ -74,11 +77,12 @@ export type RedditPost = {
   readonly title: string
   readonly author: string
   readonly subreddit: string
+  readonly missingAuthor?: boolean
   readonly selftext?: string
   readonly url?: string
-  readonly score: number
-  readonly upvoteRatio: number
-  readonly numComments: number
+  readonly score: RedditMetric
+  readonly upvoteRatio: RedditMetric
+  readonly numComments: RedditMetric
   readonly createdUtc: number
   readonly over18: boolean
   readonly spoiler?: boolean
@@ -92,8 +96,8 @@ export type RedditComment = {
   readonly id: string
   readonly author: string
   readonly body: string
-  readonly score: number
-  readonly controversiality: number
+  readonly score: RedditMetric
+  readonly controversiality: RedditMetric
   readonly subreddit: string
   readonly submissionTitle: string
   readonly createdUtc: number
@@ -103,6 +107,7 @@ export type RedditComment = {
   readonly depth?: number
   readonly parentId?: string
   readonly linkId?: string
+  readonly missingAuthor?: boolean
   readonly missingBody?: boolean
 }
 
@@ -196,11 +201,29 @@ export type Page<T> = {
   }
 }
 
+export type CommentTreeCoverage = {
+  readonly complete: boolean
+  readonly visitedNodes: number
+  readonly returnedComments: number
+  readonly maxNodes: number
+  readonly maxDepth: number
+  readonly maxComments: number
+  readonly limitsReached: readonly ("nodes" | "depth" | "comments")[]
+  readonly omittedBranchRoots: number
+  readonly unvisitedDescendantsUnknown: boolean
+  readonly collapsedComments: number
+  readonly omittedCollapsedIds: number
+  readonly returnedRecoveryIds: number
+  readonly recoveryComplete: boolean
+  readonly recoveryGuidance: string
+}
+
 /** A post and its flattened comment thread, plus the ids of comments collapsed into "more" stubs. */
 export type PostComments = {
   readonly post: RedditPost
   readonly comments: readonly RedditComment[]
   readonly moreIds: readonly string[]
+  readonly commentCoverage?: CommentTreeCoverage
 }
 
 /**
@@ -253,9 +276,9 @@ export type FormattedPostInfo = {
   readonly author: string
   readonly subreddit: string
   readonly stats: {
-    readonly score: number
-    readonly upvoteRatio: number
-    readonly comments: number
+    readonly score: RedditMetric
+    readonly upvoteRatio: RedditMetric
+    readonly comments: RedditMetric
   }
   readonly metadata: {
     readonly posted: string
@@ -297,8 +320,8 @@ export type FormattedCommentInfo = {
   readonly author: string
   readonly content: string
   readonly stats: {
-    readonly score: number
-    readonly controversiality: number | string
+    readonly score: RedditMetric
+    readonly controversiality: RedditMetric | string
   }
   readonly context: {
     readonly subreddit: string
@@ -350,8 +373,7 @@ export type RedditApiSubredditResponse = {
     readonly description: string
     readonly public_description: string
     readonly subscribers: number
-    // eslint-disable-next-line functype/prefer-option -- wire format: Reddit's JSON API returns literal null here
-    readonly active_user_count: number | null
+    readonly active_user_count: RedditMetric
     readonly created_utc: number
     readonly over18: boolean
     readonly subreddit_type: string
@@ -367,7 +389,7 @@ export type RedditApiPostData = {
   readonly subreddit: string
   readonly selftext: string
   readonly url: string
-  readonly score: number
+  readonly score: RedditMetric
   readonly upvote_ratio: number
   readonly num_comments: number
   readonly created_utc: number
@@ -417,8 +439,8 @@ export type RedditApiCommentData = {
   readonly id: string
   readonly author: string
   readonly body: string
-  readonly score: number
-  readonly controversiality: number
+  readonly score: RedditMetric
+  readonly controversiality: RedditMetric
   readonly subreddit: string
   readonly link_title: string
   readonly created_utc: number
@@ -521,8 +543,8 @@ export type RedditApiCommentTreeData = {
   readonly id: string
   readonly author: string
   readonly body?: string
-  readonly score: number
-  readonly controversiality: number
+  readonly score: RedditMetric
+  readonly controversiality: RedditMetric
   readonly subreddit: string
   readonly created_utc: number
   readonly edited: boolean | number

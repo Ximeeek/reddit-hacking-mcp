@@ -1,21 +1,24 @@
-/* eslint-disable functype/prefer-either -- Wire validators throw only inside the clients' Try boundary. */
+/* eslint-disable functype/prefer-either, functype/no-let, functype/no-imperative-loops, functype/no-array-mutation -- Wire validators throw inside Try; bounded iterative traversal avoids recursive stack exhaustion. */
 import { Try } from "functype"
 
 // Parsers from Reddit's JSON wire shapes to the client's domain types. Shared by RedditClient
 // and ArcticShiftClient: Arctic Shift serves the same t3/t1/t5 objects Reddit's API does.
 import type {
+  CommentTreeCoverage,
   RedditApiCommentTreeData,
   RedditApiPostData,
   RedditApiRulesResponse,
   RedditApiSubredditResponse,
   RedditApiUserResponse,
   RedditComment,
+  RedditMetric,
   RedditPost,
   RedditRule,
   RedditSubreddit,
 } from "../types"
 import { normalizeSubreddit, normalizeThingId } from "../utils/reddit-identifiers"
 import { ApiError } from "./errors"
+import { unavailableAuthor } from "./source-scope"
 
 type CommentChild = { readonly kind: string; readonly data: RedditApiCommentTreeData }
 
@@ -26,14 +29,43 @@ function isPostWire(post: unknown): post is RedditApiPostData {
     typeof value.id === "string" &&
     /^[a-z0-9]{1,13}$/i.test(value.id) &&
     typeof value.title === "string" &&
-    typeof value.author === "string" &&
+    (value.author === undefined || value.author === null || typeof value.author === "string") &&
     typeof value.subreddit === "string" &&
     value.subreddit !== "" &&
     typeof value.created_utc === "number" &&
     Number.isFinite(value.created_utc) &&
     value.created_utc >= 0 &&
+    value.created_utc <= 8_640_000_000_000 &&
     typeof value.permalink === "string"
   )
+}
+
+// eslint-disable-next-line functype/prefer-option -- Optional text is a JSON wire field, not an internal Option.
+function optionalString(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== "string") throw new ApiError(`Invalid upstream ${field}: expected text.`)
+  return value
+}
+
+function metric(value: unknown, field: string, min = -Infinity, max = Infinity): RedditMetric {
+  if (value === undefined || value === null) return null
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max)
+    throw new ApiError(`Invalid upstream ${field}: expected a finite numeric metric in range.`)
+  return value
+}
+
+function optionalBoolean(value: unknown, field: string): boolean {
+  if (value === undefined || value === null) return false
+  if (typeof value !== "boolean") throw new ApiError(`Invalid upstream ${field}: expected a boolean.`)
+  return value
+}
+
+function editedValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === false) return false
+  if (value === true) return true
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 8_640_000_000_000)
+    throw new ApiError("Invalid upstream edited: expected a boolean or valid epoch timestamp.")
+  return value !== 0
 }
 
 export function parsePostData(post: unknown): RedditPost {
@@ -49,19 +81,20 @@ export function parsePostData(post: unknown): RedditPost {
   return {
     id: post.id,
     title: post.title,
-    author: post.author,
+    author: typeof post.author === "string" ? post.author : "[unknown]",
     subreddit: post.subreddit,
-    selftext: post.selftext,
-    url: post.url,
-    score: post.score,
-    upvoteRatio: post.upvote_ratio,
-    numComments: post.num_comments,
+    selftext: optionalString(post.selftext, "post.selftext"),
+    url: optionalString(post.url, "post.url"),
+    score: metric(post.score, "post.score"),
+    upvoteRatio: metric(post.upvote_ratio, "post.upvote_ratio", 0, 1),
+    numComments: metric(post.num_comments, "post.num_comments", 0),
     createdUtc: post.created_utc,
-    over18: post.over_18,
-    spoiler: post.spoiler,
-    edited: Boolean(post.edited),
-    isSelf: post.is_self,
-    linkFlairText: post.link_flair_text ?? undefined,
+    over18: optionalBoolean(post.over_18, "post.over_18"),
+    spoiler: optionalBoolean(post.spoiler, "post.spoiler"),
+    edited: editedValue(post.edited),
+    isSelf: optionalBoolean(post.is_self, "post.is_self"),
+    linkFlairText: optionalString(post.link_flair_text, "post.link_flair_text"),
+    ...(typeof post.author !== "string" || unavailableAuthor(post.author) ? { missingAuthor: true } : {}),
     permalink: post.permalink,
   }
 }
@@ -72,12 +105,13 @@ function isCommentWire(comment: unknown): comment is RedditApiCommentTreeData {
   return (
     typeof value.id === "string" &&
     /^[a-z0-9]{1,13}$/i.test(value.id) &&
-    typeof value.author === "string" &&
+    (value.author === undefined || value.author === null || typeof value.author === "string") &&
     typeof value.subreddit === "string" &&
     value.subreddit !== "" &&
     typeof value.created_utc === "number" &&
     Number.isFinite(value.created_utc) &&
     value.created_utc >= 0 &&
+    value.created_utc <= 8_640_000_000_000 &&
     typeof value.permalink === "string" &&
     (value.body === undefined || typeof value.body === "string")
   )
@@ -90,42 +124,183 @@ export function parseCommentData(comment: unknown, submissionTitle?: string, dep
     throw new ApiError(
       "Invalid comment response: source identity, author, community, permalink and finite creation date are required.",
     )
+  if (
+    comment.name !== undefined &&
+    (typeof comment.name !== "string" || comment.name.toLowerCase() !== `t1_${comment.id.toLowerCase()}`)
+  )
+    throw new ApiError(`Invalid entity kind/name ${String(comment.name)}: expected t1_${comment.id}.`)
+  optionalString(comment.link_id, "comment.link_id")
   return {
     id: comment.id,
-    author: comment.author,
+    author: typeof comment.author === "string" ? comment.author : "[unknown]",
     body: comment.body ?? "[missing body]",
-    score: comment.score,
-    controversiality: comment.controversiality,
+    score: metric(comment.score, "comment.score"),
+    controversiality: metric(comment.controversiality, "comment.controversiality", 0),
     subreddit: comment.subreddit,
-    submissionTitle: submissionTitle ?? comment.link_title ?? "",
+    submissionTitle: submissionTitle ?? optionalString(comment.link_title, "comment.link_title") ?? "",
     createdUtc: comment.created_utc,
-    edited: Boolean(comment.edited),
-    isSubmitter: comment.is_submitter,
+    edited: editedValue(comment.edited),
+    isSubmitter: optionalBoolean(comment.is_submitter, "comment.is_submitter"),
     permalink: comment.permalink,
     ...(depth !== undefined ? { depth } : {}),
-    parentId: comment.parent_id,
+    parentId: optionalString(comment.parent_id, "comment.parent_id"),
     ...(typeof comment.link_id === "string" ? { linkId: comment.link_id } : {}),
     ...(comment.body === undefined ? { missingBody: true } : {}),
+    ...(typeof comment.author !== "string" || unavailableAuthor(comment.author) ? { missingAuthor: true } : {}),
   }
 }
 
-// Flatten a nested comment tree depth-first, recording each comment's depth. "more" stubs and
-// Missing-body parents remain explicit so their surviving descendants retain context.
+export type CommentTreeOptions = {
+  readonly maxComments?: number
+  readonly maxNodes?: number
+  readonly maxDepth?: number
+}
+
+function replyChildren(data: RedditApiCommentTreeData): readonly CommentChild[] {
+  const { replies } = data as Record<string, unknown>
+  if (replies === undefined || replies === "" || replies === null) return []
+  const wire = replies as { readonly data?: { readonly children?: unknown } }
+  if (typeof replies !== "object" || !Array.isArray(wire.data?.children))
+    throw new ApiError("Invalid upstream comment replies: expected a listing or an empty reply marker.")
+  return wire.data.children as readonly CommentChild[]
+}
+
+/** Iterative, bounded depth-first traversal. Unvisited branches stay explicit and recoverable. */
+export function parseCommentTreeWithCoverage(
+  children: ReadonlyArray<CommentChild>,
+  submissionTitle: string,
+  options: CommentTreeOptions = {},
+  depth = 0,
+): {
+  readonly comments: readonly RedditComment[]
+  readonly moreIds: readonly string[]
+  readonly coverage: CommentTreeCoverage
+} {
+  if (!Array.isArray(children)) throw new ApiError("Invalid upstream comment tree: expected a listing.")
+  const bound = (value: number | undefined, fallback: number, maximum: number): number =>
+    value === undefined || !Number.isFinite(value) ? fallback : Math.max(1, Math.min(maximum, Math.floor(value)))
+  const maxNodes = bound(options.maxNodes, 10_000, 10_000)
+  const maxDepth = bound(options.maxDepth, 256, 256)
+  const maxComments = bound(options.maxComments, 500, 10_000)
+  const frames: { children: readonly CommentChild[]; index: number; depth: number }[] = [{ children, index: 0, depth }]
+  const comments: RedditComment[] = []
+  const more = new Set<string>()
+  const seen = new WeakSet<object>()
+  const limits = new Set<"nodes" | "depth" | "comments">()
+  let visitedNodes = 0
+  let omittedBranchRoots = 0
+  let collapsedComments = 0
+  let omittedCollapsedIds = 0
+  let recoveryComplete = true
+  let recoveryInspected = 0
+  const maxRecoveryIds = 1_000
+  const recover = (child: unknown): void => {
+    // eslint-disable-next-line functype/prefer-option -- Untrusted optional JSON node before runtime validation.
+    const wire = child as { readonly kind?: unknown; readonly data?: { readonly id?: unknown } } | undefined
+    if (wire?.kind === "t1" && typeof wire.data?.id === "string" && /^[a-z0-9]{1,13}$/i.test(wire.data.id))
+      if (more.size < maxRecoveryIds) more.add(wire.data.id)
+      else recoveryComplete = false
+  }
+  while (frames.length) {
+    const frame = frames[frames.length - 1]!
+    if (frame.index >= frame.children.length) {
+      frames.pop()
+      continue
+    }
+    if (visitedNodes >= maxNodes) {
+      limits.add("nodes")
+      for (const pending of frames) {
+        omittedBranchRoots += pending.children.length - pending.index
+        for (let i = pending.index; i < pending.children.length && recoveryInspected < maxRecoveryIds; i++) {
+          recoveryInspected++
+          recover(pending.children[i])
+        }
+        if (pending.children.length - pending.index > maxRecoveryIds - recoveryInspected) recoveryComplete = false
+      }
+      break
+    }
+    const candidate: unknown = frame.children[frame.index++]
+    visitedNodes++
+    // eslint-disable-next-line functype/prefer-option -- Untrusted optional JSON node before runtime validation.
+    const wire = candidate as { readonly data?: unknown } | undefined
+    if (!wire || typeof wire !== "object" || !wire.data || typeof wire.data !== "object")
+      throw new ApiError("Invalid upstream comment tree node.")
+    const item = candidate as CommentChild
+    if (seen.has(item.data)) throw new ApiError("Invalid upstream comment tree: cyclic or reused node.")
+    seen.add(item.data)
+    if (item.kind === "more") {
+      const ids = item.data.children
+      if (!Array.isArray(ids)) throw new ApiError("Invalid upstream collapsed comment IDs.")
+      let inspected = 0
+      for (let i = 0; i < ids.length && visitedNodes < maxNodes; i++) {
+        inspected++
+        visitedNodes++
+        const id: unknown = ids[i]
+        if (typeof id === "string" && id !== "_" && /^[a-z0-9]{1,13}$/i.test(id)) {
+          collapsedComments++
+          if (more.size < maxRecoveryIds) more.add(id)
+          else recoveryComplete = false
+        }
+      }
+      if (inspected < ids.length) {
+        limits.add("nodes")
+        omittedCollapsedIds += ids.length - inspected
+        recoveryComplete = false
+      }
+      continue
+    }
+    if (item.kind !== "t1") continue
+    if (comments.length >= maxComments) {
+      limits.add("comments")
+      omittedBranchRoots++
+      recover(item)
+      recoveryComplete = false
+      continue
+    }
+    comments.push(parseCommentData(item.data, submissionTitle, frame.depth))
+    const replies = replyChildren(item.data)
+    if (!replies.length) continue
+    if (frame.depth >= maxDepth) {
+      limits.add("depth")
+      omittedBranchRoots += replies.length
+      const inspectedBefore = recoveryInspected
+      for (let i = 0; i < replies.length && recoveryInspected < maxRecoveryIds; i++) {
+        recoveryInspected++
+        recover(replies[i])
+      }
+      if (replies.length > recoveryInspected - inspectedBefore) recoveryComplete = false
+    } else frames.push({ children: replies, index: 0, depth: frame.depth + 1 })
+  }
+  return {
+    comments,
+    moreIds: [...more],
+    coverage: {
+      complete: limits.size === 0 && collapsedComments === 0,
+      visitedNodes,
+      returnedComments: comments.length,
+      maxNodes,
+      maxDepth,
+      maxComments,
+      limitsReached: [...limits],
+      omittedBranchRoots,
+      unvisitedDescendantsUnknown: limits.size > 0,
+      collapsedComments,
+      omittedCollapsedIds,
+      returnedRecoveryIds: more.size,
+      recoveryComplete: recoveryComplete && limits.size === 0,
+      recoveryGuidance:
+        "Recovery IDs are a bounded set of collapsed or omitted branch roots. Reread the original post with a larger limit or inspect its direct Reddit URL for unvisited descendants.",
+    },
+  }
+}
+
+// Compatibility helper for consumers which only need the bounded flat prefix.
 export function parseCommentTree(
   children: ReadonlyArray<CommentChild>,
   submissionTitle: string,
   depth: number = 0,
 ): readonly RedditComment[] {
-  return children.flatMap((item) => {
-    if (item.kind !== "t1") return []
-    const { replies } = item.data
-    const childComments =
-      replies !== undefined && typeof replies !== "string"
-        ? parseCommentTree(replies.data.children, submissionTitle, depth + 1)
-        : []
-    const parent = parseCommentData(item.data, submissionTitle, depth)
-    return [{ ...parent, ...(item.data.body === undefined ? { body: "[missing body]" } : {}) }, ...childComments]
-  })
+  return parseCommentTreeWithCoverage(children, submissionTitle, {}, depth).comments
 }
 
 /** Validate exact source coordinates before returning or indexing an upstream object. */
@@ -200,14 +375,7 @@ export function assertCommentContext(
 // Ids of comments collapsed into "more" stubs anywhere in the tree, for get_more_comments.
 // Reddit's "continue this thread" stubs carry the placeholder id "_", which is skipped.
 export function collectMoreIds(children: ReadonlyArray<CommentChild>): readonly string[] {
-  return children.flatMap((item) => {
-    if (item.kind === "more") {
-      const ids = item.data.children
-      return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string" && id !== "_") : []
-    }
-    const { replies } = item.data
-    return replies !== undefined && typeof replies !== "string" ? collectMoreIds(replies.data.children) : []
-  })
+  return parseCommentTreeWithCoverage(children, "", { maxComments: 10_000 }).moreIds
 }
 
 export function parseSubredditData(data: RedditApiSubredditResponse["data"]): RedditSubreddit {

@@ -6,6 +6,7 @@ import type {
   FormattedSubredditInfo,
   FormattedUserInfo,
   RedditComment,
+  RedditMetric,
   RedditPost,
   RedditSubreddit,
   RedditUser,
@@ -39,7 +40,9 @@ export function analyzeUserActivity(karmaRatio: number, isMod: boolean, accountA
   return insights.join("\n  - ")
 }
 
-export function analyzePostEngagement(score: number, ratio: number, numComments: number): string {
+export function analyzePostEngagement(score: RedditMetric, ratio: RedditMetric, numComments: RedditMetric): string {
+  if (score === null || ratio === null || numComments === null)
+    return "Engagement metrics are unavailable from this source."
   const insights: readonly string[] = [
     ...(score > 1000 && ratio > 0.95
       ? ["Highly successful post with strong community approval"]
@@ -144,7 +147,8 @@ export function getSubredditEngagementTips(subreddit: RedditSubreddit): string {
   return allTips.length > 0 ? allTips.join("\n  - ") : "Regular engagement recommended to maintain community presence"
 }
 
-export function analyzeCommentImpact(score: number, isEdited: boolean, isOp: boolean): string {
+export function analyzeCommentImpact(score: RedditMetric, isEdited: boolean, isOp: boolean): string {
+  if (score === null) return "Comment score is unavailable from this source."
   const insights: readonly string[] = [
     ...(score > 100
       ? ["Highly upvoted comment with significant community agreement"]
@@ -311,7 +315,7 @@ export function formatPost(post: RedditPost) {
     author: post.author,
     subreddit: post.subreddit,
     score: post.score,
-    upvoteRatio: Math.round(post.upvoteRatio * 100),
+    upvoteRatio: post.upvoteRatio === null ? null : Math.round(post.upvoteRatio * 100),
     numComments: post.numComments,
     createdAt: formatTimestamp(post.createdUtc),
     selftext: post.selftext,

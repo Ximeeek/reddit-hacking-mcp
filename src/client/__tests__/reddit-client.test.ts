@@ -630,9 +630,9 @@ describe("RedditClient", () => {
               id: "cached1",
               title: "Cached",
               author: "fixture",
-              subreddit: "xx",
+              subreddit: "cachetest",
               created_utc: 1,
-              permalink: "/r/xx/comments/cached1/",
+              permalink: "/r/cachetest/comments/cached1/",
               score: 1,
               num_comments: 0,
             },
@@ -2699,7 +2699,13 @@ describe("RedditClient", () => {
       mockAuth()
       mockFetch.mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ data: { children: [postChild("p1")], after: "t3_more", before: null } }),
+        json: async () => ({
+          data: {
+            children: [{ ...postChild("p1"), data: { ...postChild("p1").data, subreddit: "programming" } }],
+            after: "t3_more",
+            before: null,
+          },
+        }),
       })
 
       const page = (await client.getTopPosts("programming", "week", 10, "t3_prev")).orThrow()

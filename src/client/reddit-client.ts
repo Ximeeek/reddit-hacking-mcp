@@ -46,6 +46,7 @@ import type {
   UserContent,
 } from "../types"
 import { normalizeFullname, normalizeSubreddit, normalizeThingId, normalizeUsername } from "../utils/reddit-identifiers"
+import { currentRequestContext, runWithRequestContext } from "../utils/request-context"
 import { ArcticShiftClient, isArchiveCursor } from "./arctic-shift-client"
 import type { RedditError } from "./errors"
 import {
@@ -61,9 +62,8 @@ import { abortableWait, OAuthRequestBudget } from "./oauth-request"
 import {
   assertCommentContext,
   assertPostIdentity,
-  collectMoreIds,
   parseCommentData,
-  parseCommentTree,
+  parseCommentTreeWithCoverage,
   parsePostData,
   parseRuleData,
   parseSubredditData,
@@ -72,6 +72,7 @@ import {
 } from "./reddit-parsers"
 import { ResponseCache } from "./response-cache"
 import { RssClient } from "./rss-client"
+import { assertRequestedScope, assertSubredditScope, attributionNotice } from "./source-scope"
 
 // Extract Reddit's pagination cursors from a listing's `data`. Reddit returns `after`/`before`
 // as a fullname string or null; we surface only present string cursors (no undefined keys, so
@@ -124,7 +125,11 @@ export class RedditClient {
 
   private readonly authenticationBudget: OAuthRequestBudget
 
-  private authenticationInFlight?: Promise<Either<Error, void>>
+  private authenticationInFlight?: {
+    readonly promise: Promise<Either<Error, void>>
+    readonly controller: AbortController
+    subscribers: number
+  }
 
   private accessToken?: string
 
@@ -234,7 +239,7 @@ export class RedditClient {
         const requiresAuth = this.authMode === "authenticated" || (this.authMode === "auto" && this.hasCredentials)
 
         if (requiresAuth && (Date.now() >= this.tokenExpiry || !this.authenticated)) {
-          const authResult = await this.authenticate()
+          const authResult = await this.authenticate(signal)
           authResult.orThrow((e) => e)
         }
 
@@ -261,7 +266,7 @@ export class RedditClient {
             ? await this.fetchWithRetry(
                 url,
                 options,
-                { ...headers, Authorization: await this.reauthorize(rejectedToken) },
+                { ...headers, Authorization: await this.reauthorize(rejectedToken, signal) },
                 path,
                 0,
                 signal,
@@ -273,6 +278,7 @@ export class RedditClient {
         // (A fetch Response body can only be consumed once, so we re-wrap the text.)
         if (cacheable && response.ok) {
           const text = await response.text()
+          signal.throwIfAborted()
           this.cache!.set(url, text, response.status)
           return new Response(text, { status: response.status })
         }
@@ -284,14 +290,45 @@ export class RedditClient {
     return attempt.toEither((error) => error)
   }
 
-  async authenticate(): Promise<Either<Error, void>> {
-    if (this.authenticationInFlight) return this.authenticationInFlight
-    const pending = this.authenticateOnce()
-    this.authenticationInFlight = pending
+  async authenticate(
+    callerSignal: AbortSignal | undefined = currentRequestContext()?.signal,
+  ): Promise<Either<Error, void>> {
+    if (callerSignal?.aborted) return Left(callerSignal.reason as Error)
+    if (!this.authenticationInFlight) {
+      const controller = new AbortController()
+      const root = {
+        controller,
+        subscribers: 0,
+        promise: runWithRequestContext(
+          { signal: controller.signal, deadline: Date.now() + this.authenticationBudget.timeoutMs },
+          () => this.authenticateOnce(),
+        ),
+      }
+      this.authenticationInFlight = root
+      void root.promise.finally(() => {
+        if (this.authenticationInFlight === root) this.authenticationInFlight = undefined
+      })
+    }
+    const shared = this.authenticationInFlight
+    shared.subscribers++
+    const cancellation: { callback?: () => void } = {}
     try {
-      return await pending
+      if (!callerSignal) return await shared.promise
+      return await Promise.race([
+        shared.promise,
+        new Promise<Either<Error, void>>((resolve) => {
+          cancellation.callback = () => resolve(Left(callerSignal.reason as Error))
+          callerSignal.addEventListener("abort", cancellation.callback, { once: true })
+          if (callerSignal.aborted) cancellation.callback()
+        }),
+      ])
     } finally {
-      if (this.authenticationInFlight === pending) this.authenticationInFlight = undefined
+      if (cancellation.callback) callerSignal?.removeEventListener("abort", cancellation.callback)
+      shared.subscribers--
+      if (!shared.subscribers && this.authenticationInFlight === shared && callerSignal?.aborted) {
+        this.authenticationInFlight = undefined
+        shared.controller.abort(callerSignal.reason)
+      }
     }
   }
 
@@ -413,7 +450,9 @@ export class RedditClient {
     if (elapsed < this.safeMode.writeDelayMs) {
       const waitTime = this.safeMode.writeDelayMs - elapsed
       console.error(`[SafeMode] Rate limit: waiting ${waitTime}ms before write operation`)
-      await new Promise((resolve) => setTimeout(resolve, waitTime))
+      const context = currentRequestContext()
+      if (context) await abortableWait(waitTime, context.signal)
+      else await new Promise((resolve) => setTimeout(resolve, waitTime))
     }
     this.lastWriteTime = Date.now()
   }
@@ -451,7 +490,7 @@ export class RedditClient {
   }
 
   // Re-authenticate and return a fresh Bearer header value (throws via orThrow on failure).
-  private async reauthorize(rejectedToken?: string): Promise<string> {
+  private async reauthorize(rejectedToken?: string, signal?: AbortSignal): Promise<string> {
     if (this.providedAccessToken !== undefined)
       throw new NotAuthenticatedError("The supplied static OAuth token was rejected; replace REDDIT_ACCESS_TOKEN.")
     if (this.accessToken === rejectedToken) {
@@ -459,7 +498,7 @@ export class RedditClient {
       this.tokenExpiry = 0
       this.authenticated = false
     }
-    const result = await this.authenticate()
+    const result = await this.authenticate(signal)
     result.orThrow((e) => e)
     return `Bearer ${this.accessToken}`
   }
@@ -725,8 +764,10 @@ export class RedditClient {
         throw new HttpError(response.status, `${context}: HTTP ${response.status}`)
       }
 
-      const json = (await response.json()) as RedditApiSubredditResponse
-      return parseSubredditData(json.data)
+      const json = (await response.json()) as RedditApiSubredditResponse | null
+      const data = json?.data
+      assertSubredditScope(data?.display_name, subredditName)
+      return parseSubredditData(data as RedditApiSubredditResponse["data"])
     })
 
     return attempt.toEither((error) => classifyRedditError(error, context))
@@ -744,6 +785,7 @@ export class RedditClient {
       }
 
       const json = (await response.json()) as RedditApiRulesResponse
+      if (json.subreddit !== undefined) assertSubredditScope(json.subreddit, subreddit)
       return json.rules.map(parseRuleData)
     })
 
@@ -802,7 +844,8 @@ export class RedditClient {
 
       const json = (await response.json()) as RedditApiListingResponse<RedditApiPostData>
       const items = json.data.children.map((child) => parsePostData(child.data))
-      return { items, ...listingCursor(json.data) }
+      assertRequestedScope(items, { subreddit })
+      return { items, ...listingCursor(json.data), ...attributionNotice(items) }
     })
 
     return attempt.toEither((error) => classifyRedditError(error, context))
@@ -845,7 +888,8 @@ export class RedditClient {
 
       const json = (await response.json()) as RedditApiListingResponse<RedditApiPostData>
       const items = json.data.children.map((child) => parsePostData(child.data))
-      return { items, ...listingCursor(json.data) }
+      assertRequestedScope(items, { subreddit })
+      return { items, ...listingCursor(json.data), ...attributionNotice(items) }
     })
 
     return attempt.toEither((error) => classifyRedditError(error, context))
@@ -1282,7 +1326,8 @@ export class RedditClient {
         if (child.kind === "t2") return [parseUserSearchData(child.data as RedditApiUserResponse["data"])]
         return []
       })
-      return { items, ...listingCursor(json.data), source: "api" }
+      if (type === "link") assertRequestedScope(items, { subreddit })
+      return { items, ...listingCursor(json.data), source: "api", ...attributionNotice(items) }
     })
 
     return attempt.toEither((error) => classifyRedditError(error, context))
@@ -1333,10 +1378,10 @@ export class RedditClient {
 
       if (!json[1]?.data.children || !Array.isArray(json[1].data.children))
         throw new ApiError("Invalid comment listing response.")
-      const comments = parseCommentTree(json[1].data.children, post.title)
-      assertCommentContext(comments, postId, undefined, subreddit)
+      const parsed = parseCommentTreeWithCoverage(json[1].data.children, post.title, { maxComments: limit })
+      assertCommentContext(parsed.comments, postId, undefined, subreddit)
 
-      return { post, comments, moreIds: collectMoreIds(json[1].data.children) }
+      return { post, comments: parsed.comments, moreIds: parsed.moreIds, commentCoverage: parsed.coverage }
     })
 
     return attempt.toEither((error) => classifyRedditError(error, context))
@@ -1415,7 +1460,8 @@ export class RedditClient {
       const json = (await response.json()) as RedditApiListingResponse<RedditApiPostData>
 
       const items = json.data.children.filter((child) => child.kind === "t3").map((child) => parsePostData(child.data))
-      return { items, ...listingCursor(json.data) }
+      assertRequestedScope(items, { username })
+      return { items, ...listingCursor(json.data), ...attributionNotice(items) }
     })
 
     return attempt.toEither((error) => classifyRedditError(error, context))
@@ -1464,7 +1510,8 @@ export class RedditClient {
       const items = json.data.children
         .filter((child) => child.kind === "t1")
         .map((child) => parseCommentData(child.data))
-      return { items, ...listingCursor(json.data) }
+      assertRequestedScope(items, { username })
+      return { items, ...listingCursor(json.data), ...attributionNotice(items) }
     })
 
     return attempt.toEither((error) => classifyRedditError(error, context))
