@@ -7,8 +7,8 @@ import { type ContentResult, createServer, getRequestHeader } from "somamcp/node
 import { z } from "zod"
 
 import { getRedditClient, initializeRedditClient } from "./client/reddit-client"
-import { defaultLocalArchivePath } from "./local-archive"
 import { SERVER_INSTRUCTIONS } from "./instructions"
+import { defaultLocalArchivePath } from "./local-archive"
 import { registerResearchTools } from "./research/tools"
 import type {
   BotDisclosureConfig,
