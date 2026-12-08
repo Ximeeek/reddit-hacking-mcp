@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "reddit",
+  "name": "Reddit",
+  "category": "hacking-mcp",
+  "runtime": {
+    "kind": "node",
+    "minimumMajor": 22
+  },
+  "install": {
+    "packageManager": "pnpm",
+    "packageManagerVersion": "12.15.0",
+    "buildScript": "build",
+    "frozenLockfile": true
+  },
+  "launch": {
+    "entrypoint": "dist/bin.js",
+    "args": [],
+    "env": {
+      "TRANSPORT_TYPE": "stdio"
+    }
+  },
+  "health": {
+    "minimumTools": 1
+  }
+}
