@@ -45,7 +45,9 @@ try {
   const canonicalInstructions = (await fs.readFile(path.join(root, "src/instructions.ts"), "utf8")).match(
     /export const SERVER_INSTRUCTIONS = `([\s\S]*?)`/u,
   )?.[1]
-  assert.equal(client.getInstructions(), canonicalInstructions)
+  // JavaScript normalizes source line endings inside template literals; Git's
+  // Windows checkout can still leave CRLF in the source file read above.
+  assert.equal(client.getInstructions(), canonicalInstructions?.replace(/\r\n?/gu, "\n"))
   report.instructionCharacters = client.getInstructions().length
   assert.equal(tools.length, 20)
   assert.ok(
