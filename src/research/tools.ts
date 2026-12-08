@@ -43,7 +43,7 @@ export function registerResearchTools(
   server.addTool({
     name: "research_catalog",
     description:
-      "Get the curated security catalogue, including web bug bounty, API authorization, OAuth/sessions, browser, HTTP/cache, recon, business logic and reporting routes. Also retains reversing/kernel/game research. Returns per-source evidence dates, web roles, limits and bounded defaults. Public-page/archive observations do not verify OAuth availability. References require include_historical.",
+      "Optional routing catalogue when the relevant communities are unknown; not routine preflight. Covers web bug bounty and reversing/kernel/game research, with source evidence dates, roles, limits and bounded defaults. Public-page/archive observations do not verify OAuth availability. References require include_historical.",
     annotations: { readOnlyHint: true, openWorldHint: false },
     parameters: z.object({ topic: z.enum(TOPICS).optional(), include_historical: z.boolean().default(false) }),
     execute: (args) =>
@@ -70,7 +70,7 @@ export function registerResearchTools(
   server.addTool({
     name: "research_guide",
     description:
-      "Route a question to bounded curated communities. For web/bug bounty, returns focused query variants, conditional technology sources, primary documentation and an evidence/report checklist. Works offline; no searches are executed. Use before research_search.",
+      "Optional offline routing aid when community selection or query syntax is unknown. For web/bug bounty, returns focused query variants, conditional technology sources, primary documentation and evidence checks. Executes no search; not required before research_search or a known post read.",
     annotations: { readOnlyHint: true, openWorldHint: false },
     parameters: z.object({ query: z.string().trim().min(1).max(300) }),
     execute: (args) => {
@@ -89,12 +89,18 @@ export function registerResearchTools(
             .map((item) => item.name),
           firstCall: {
             tool: "research_search",
-            arguments: { query: args.query, topic, pages_per_community: 2, limit: 10 },
+            arguments: {
+              query: args.query,
+              topic,
+              subreddits: selected.slice(0, 1),
+              pages_per_community: 1,
+              limit: 10,
+            },
           },
           ...(webResearch ? { webResearch } : {}),
           workflow: [
             "Read matchedGroups, missingGroups, dates and coverage before drawing conclusions.",
-            "Use get_reddit_post and get_post_comments with returned subreddit and post IDs to verify a candidate.",
+            "Read decisive candidates with get_reddit_post; request a small get_post_comments window only for relevant discussion or corrections.",
             "Follow primary article or documentation links when needed; Reddit discussion is evidence, not validation.",
             "Continue only named communities using next_before_by_community and the same query.",
             "A date, vote count or keyword score never proves target applicability, vulnerability, severity or compatibility with a particular build.",

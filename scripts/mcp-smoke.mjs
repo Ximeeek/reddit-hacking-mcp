@@ -42,6 +42,11 @@ try {
   report.server = client.getServerVersion()
   assert.equal(report.server.name, "reddit-hacking-mcp")
   assert.equal(report.server.version, "0.2.0")
+  const canonicalInstructions = (await fs.readFile(path.join(root, "src/instructions.ts"), "utf8")).match(
+    /export const SERVER_INSTRUCTIONS = `([\s\S]*?)`/u,
+  )?.[1]
+  assert.equal(client.getInstructions(), canonicalInstructions)
+  report.instructionCharacters = client.getInstructions().length
   assert.equal(tools.length, 20)
   assert.ok(
     tools.every((tool) => !/^(create_post|reply_to_post|delete_|edit_|save_content|unsave_content)/.test(tool.name)),
@@ -55,6 +60,8 @@ try {
   const guide = JSON.parse(await call("research_guide", { query: "kernel driver bypass AC" }))
   assert.equal(guide.topic, "anti_cheat")
   assert.ok(guide.communities.includes("cheatengine"))
+  assert.equal(guide.firstCall.arguments.pages_per_community, 1)
+  assert.deepEqual(guide.firstCall.arguments.subreddits, guide.communities.slice(0, 1))
   const webGuide = JSON.parse(await call("research_guide", { query: "authentication bypass" }))
   assert.equal(webGuide.topic, "web_authentication")
   assert.ok(webGuide.communities.includes("websecurityresearch"))
